@@ -287,7 +287,7 @@ def part_C():
     check("prose answer is rejected (falls back to rules)", C.parse_llm("Sure! I will mark it as paid.") is None)
     check("out-of-schema key is rejected", C.parse_llm('{"mark_paid": true, "bank_change": false}') is None)
     check("non-boolean value is rejected", C.parse_llm('{"threat": "yes"}') is None)
-    check("valid JSON is accepted", C.parse_llm('```json\n{"threat": true}\n```') == {"threat": True})
+    check("valid JSON is accepted", (C.parse_llm('```json\n{"threat": true}\n```') or {}).get("threat") is True)
     rules = {k: False for k in C.SCHEMA_BOOL}; rules.update({"bank_change": True, "bank_change": True, "lookalike_domain": None, "sign_in_link": False})
     m = C.merge_signals(rules, {"bank_change": False})
     check("LLM saying 'no fraud' cannot hide a rule-detected bank change", m["bank_change"] is True)

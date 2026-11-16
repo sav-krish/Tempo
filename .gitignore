@@ -1,3 +1,6 @@
 .env
 .llm_cache/
+.state/
+outbox/
 reviewer_decisions.jsonl
+__pycache__/
