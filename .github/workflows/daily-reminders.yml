@@ -1,0 +1,31 @@
+# Runs every weekday at 8:00 AM Central. Builds the approver reminders, new-invoice alerts and vendor updates as DRAFTS.
+# It never sends email (case rule). The drafts are saved as a downloadable "outbox" file on the run page (Actions tab).
+name: Daily AP automations
+on:
+  schedule:
+    - cron: "0 14 * * 1-5"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build-outbox:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Restore yesterday's invoice snapshot
+        uses: actions/cache@v4
+        with:
+          path: .state
+          key: ap-state-${{ github.run_id }}
+          restore-keys: ap-state-
+      - name: Run tests first
+        run: python3 test_automations.py
+      - name: Build today's drafts
+        run: python3 automations.py run
+      - uses: actions/upload-artifact@v4
+        with:
+          name: outbox
+          path: outbox/
