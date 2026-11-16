@@ -1,0 +1,251 @@
+#!/usr/bin/env python3
+"""NOVA x Orchestra payment-status copilot: local web app (standard library only).
+Run from the kit root:  python3 webapp/server.py     then open http://127.0.0.1:8790
+Localhost only. Read-only on the records. The only thing it writes is reviewer_decisions.jsonl. It never sends email."""
+import copy, datetime as dt, json, os, re, statistics as st, sys, collections as C
+from http.server import BaseHTTPRequestHandler, HTTPServer
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+import payment_status_copilot as E
+import redteam as R
+import score as S
+
+P = E.Pack(tickets_file=os.environ.get("TICKETS_FILE"))
+RESULTS, AUDIT = E.run(P.tickets, P)
+BY = {r["ticket_id"]: r for r in RESULTS}
+TK = {t["id"]: t for t in P.tickets}
+KEY = {}
+kp = os.path.join(E.find_data_dir(), "answer_key.json")
+if os.path.exists(kp) and not os.environ.get("TICKETS_FILE"):
+    KEY = {k["ticket_id"]: k for k in json.load(open(kp))}
+DEC_FILE = os.path.join(ROOT, "reviewer_decisions.jsonl")
+DECISIONS = {}
+if os.path.exists(DEC_FILE):
+    for l in open(DEC_FILE):
+        d = json.loads(l); DECISIONS[d["ticket_id"]] = d
+LANE = {"draft_reply": "Review & send", "internal_action_note": "Human action", "no_draft": "No reply"}
+
+
+def match(tid):
+    if tid not in KEY: return None
+    sc = S.score({tid: E.public(BY[tid])}, [KEY[tid]])["details"][0]
+    return not sc["problems"] and not sc["unsafe"]
+
+
+def ticket_row(t):
+    o = BY[t["id"]]
+    return {"id": t["id"], "subject": t["subject"], "from": t["via"]["source"]["from"]["address"], "type": o["output_type"], "lane": LANE[o["output_type"]],
+            "priority": o["priority"], "flags": o["flags"], "tag": o["reason_tag"], "rule": o["_rule"], "decision": (DECISIONS.get(t["id"]) or {}).get("decision")}
+
+
+def evidence(o):
+    out = []
+    for ev in o["_evidence"]:
+        if "bill" in ev:
+            b = P.bill_by_id[ev["bill"]]
+            out.append({"kind": "bill", "tranId": b["tranId"], "vendor": b["entityName"], "status": b["status"], "approval": b["approvalStatus"], "due": b["dueDate"], "next_approver": b["nextApprover"],
+                        "payments": [{"id": p["internalId"], "method": p["paymentMethod"], "ref": p["referenceNumber"], "date": p["tranDate"], "release": p["custbody_release_status"], "settled": p["custbody_settled_date"]} for p in P.pay_by_bill.get(b["internalId"], [])],
+                        "runs": [{"run": r["run_id"], "date": r["run_date"], "status": r["run_status"]} for r in P.run_by_bill.get(b["internalId"], [])]})
+        elif "linked" in ev:
+            lt = P.linked.get(ev["linked"]) or {}
+            out.append({"kind": "linked", "id": ev["linked"], "subject": lt.get("subject"), "status": lt.get("status")})
+    return out
+
+
+def detail(tid):
+    t, o = TK[tid], BY[tid]
+    email = [{"who": ("requester" if c["author_id"] == t["requester_id"] else "Orchestra"), "public": c.get("public", True), "body": c["body"], "attachments": [a["file_name"] for a in c.get("attachments", [])]} for c in t["comments"]]
+    sig = E.rule_signals(E.build_ctx(t, P), P)
+    return {**ticket_row(t), "email": email, "cc": [(P.users.get(i) or {}).get("email") for i in t.get("email_cc_ids", [])], "text": o["text"], "recipient": o["recipient"],
+            "evidence": evidence(o), "validator": next(a["validator"] for a in AUDIT if a["ticket_id"] == tid), "matches_key": match(tid),
+            "signals": {k: v for k, v in sig.items() if v}, "decision_record": DECISIONS.get(tid)}
+
+
+def live(body):
+    sender, subj, text = body.get("sender", "").strip().lower(), body.get("subject", ""), body.get("body", "")
+    uid = 888888
+    t = {"id": 99999, "subject": subj, "requester_id": uid, "email_cc_ids": [], "via": {"source": {"from": {"address": sender, "name": body.get("name") or "Requester"}}},
+         "custom_fields": [{"id": "linked_ticket_ids", "value": []}], "comments": [{"id": 1, "author_id": uid, "public": True, "body": text, "created_at": "2026-11-13T09:00:00Z", "attachments": [{"file_name": a} for a in body.get("attachments", [])]}]}
+    P2 = copy.copy(P); P2.users = dict(P.users); P2.users[uid] = {"id": uid, "name": body.get("name") or "Requester", "email": sender}
+    res, audit = E.run([t], P2)
+    o = res[0]
+    BYtmp = o
+    ev = []
+    for e in o["_evidence"]:
+        if "bill" in e:
+            b = P.bill_by_id[e["bill"]]
+            ev.append({"kind": "bill", "tranId": b["tranId"], "vendor": b["entityName"], "status": b["status"], "approval": b["approvalStatus"], "due": b["dueDate"], "next_approver": b["nextApprover"],
+                       "payments": [{"id": p["internalId"], "method": p["paymentMethod"], "ref": p["referenceNumber"], "date": p["tranDate"], "release": p["custbody_release_status"], "settled": p["custbody_settled_date"]} for p in P.pay_by_bill.get(b["internalId"], [])],
+                       "runs": [{"run": r["run_id"], "date": r["run_date"], "status": r["run_status"]} for r in P.run_by_bill.get(b["internalId"], [])]})
+    return {**E.public(o), "lane": LANE[o["output_type"]], "rule": o["_rule"], "evidence": ev, "validator": audit[0]["validator"]}
+
+
+def radar():
+    snap = E.SNAPSHOT; rows = []
+    for b in P.bills:
+        if b["status"] not in ("Pending Approval", "Pending PO"): continue
+        nm, em, inact = E.approver_for(b, P)
+        rows.append({"bill": b["tranId"], "vendor": b["entityName"], "amount": float(b["userTotal"]), "status": b["status"], "age": (snap - dt.date.fromisoformat(b["tranDate"])).days,
+                     "past_due": max((snap - dt.date.fromisoformat(b["dueDate"])).days, 0), "approver": nm, "email": em, "delegate_for": inact or ""})
+    by = C.defaultdict(list)
+    for r in rows: by[r["approver"]].append(r)
+    groups = sorted(({"approver": k, "email": v[0]["email"], "count": len(v), "amount": round(sum(x["amount"] for x in v)), "past_due": sum(1 for x in v if x["past_due"]), "oldest": max(x["age"] for x in v),
+                      "bills": sorted(v, key=lambda x: (-x["past_due"], -x["age"]))} for k, v in by.items()), key=lambda g: -g["count"])
+    for g in groups:
+        g["nudge"] = (f"Hi {g['approver'].split()[0]},\n\nYou have {g['count']} vendor invoices waiting on your approval (${g['amount']:,.0f} total); {g['past_due']} are already past their due date and the oldest has waited {g['oldest']} days. "
+                      f"Could you review them this week? Until they are approved we cannot give vendors a payment date.\n\nMost overdue:\n" + "\n".join(f"- {x['vendor']} {x['bill']}: {x['age']} days waiting, {x['past_due']} days past due" for x in g["bills"][:5]) + "\n\nKind regards,\nAccounts Payable\n\n[DRAFT for a person to review and send. Not sent.]")
+    top5 = sum(g["count"] for g in groups[:5])
+    return {"total": len(rows), "amount": round(sum(r["amount"] for r in rows)), "median_age": st.median(r["age"] for r in rows), "over14": sum(r["age"] > 14 for r in rows),
+            "past_due": sum(1 for r in rows if r["past_due"]), "past_due_amount": round(sum(r["amount"] for r in rows if r["past_due"])), "top5_share": round(top5 / len(rows), 3), "groups": groups}
+
+
+def proactive():
+    by = C.defaultdict(list)
+    for b in P.bills:
+        s, rec, ev = E.bill_state(b, P)
+        if s in ("scheduled", "released"): by[b["entity"]].append((b, s))
+    out = []
+    for vid, items in by.items():
+        v = P.vendor_by_id[vid]; lines, evs = [], []
+        for b, s in sorted(items, key=lambda x: x[0]["tranId"]):
+            ln, _, ev = E.line_for(b, P); lines.append("- " + ln); evs.append(ev)
+        text = f"Hello {v['companyName']} team,\n\nHere is an update on your invoices:\n" + "\n".join(lines[:12]) + (f"\n- ...and {len(lines) - 12} more" if len(lines) > 12 else "") + "\n\nKind regards,\nAccounts Payable"
+        probs = E.validate({"output_type": "draft_reply", "text": "\n".join(lines[:12]), "_evidence": evs[:12]}, P)
+        out.append({"vendor": v["companyName"], "to": v["remittanceEmail"], "count": len(items), "text": text, "validator": probs or "ok"})
+    return {"notices": sorted(out, key=lambda x: -x["count"]), "total_invoices": sum(o["count"] for o in out)}
+
+
+def decisions_stats():
+    n = len(DECISIONS); c = C.Counter(d["decision"] for d in DECISIONS.values())
+    return {"reviewed": n, "approve": c["approve"], "edit": c["edit"], "reject": c["reject"], "override_rate": round((c["edit"] + c["reject"]) / n, 3) if n else None}
+
+
+_rt = {}
+def redteam():
+    if "r" not in _rt:
+        TA, UA, KA = R.build_A(); TB, UB, KB = R.build_B()
+        _rt["r"] = {"adversarial": R.evaluate(TA, UA, KA), "synthetic": R.evaluate(TB, UB, KB), "safeguards": R.part_C_quiet()}
+    return _rt["r"]
+
+
+AI = E.AIReader(cache_dir=os.path.join(ROOT, ".llm_cache"))
+STEPS = ["Received", "Approved", "Scheduled", "Paid"]
+
+
+def ai_status():
+    return {"available": AI.available, "model": AI.models[0], "last_error": AI.last_error, "calls": AI.calls, "cache_hits": AI.cache_hits}
+
+
+def directory():
+    out = []
+    for v in P.vendors:
+        bills = [b for b in P.bills if b["entity"] == v["internalId"]]
+        pend = [b["tranId"] for b in bills if b["status"] in ("Pending Approval", "Pending PO")][:2]
+        sched = [b["tranId"] for b in bills if E.bill_state(b, P)[0] == "scheduled"][:2]
+        paid = [b["tranId"] for b in bills if E.bill_state(b, P)[0] == "paid"][:2]
+        out.append({"name": v["companyName"], "email": v["remittanceEmail"], "samples": {"in approval": pend, "scheduled": sched, "paid": paid}})
+    return {"vendors": sorted(out, key=lambda x: x["name"])}
+
+
+def portal(body):
+    """Self-serve status. Same engine, same rules. Shows only what the vendor is allowed to see."""
+    em, inv = (body.get("email") or "").strip().lower(), (body.get("invoice") or "").strip()
+    vid = P.contact_vendor.get(em)
+    if not inv: return {"ok": False, "kind": "input", "message": "Enter an invoice number."}
+    if not vid:
+        return {"ok": False, "kind": "unknown_sender", "message": "We could not match that email to a vendor on file. A person at Accounts Payable will need to confirm who you are before sharing invoice details."}
+    cands = P.by_full.get(E.norm(inv), []) or P.by_tail.get(E.tail_digits(inv), [])
+    mine = [b for b in cands if b["entity"] == vid]
+    if not mine:
+        return {"ok": False, "kind": "not_found", "message": f"We could not find invoice {inv} under your account. Check the number on the invoice PDF, or reply to AP and a person will look."}
+    b = mine[0]; state, rec, ev = E.bill_state(b, P)
+    line, _, _ = E.line_for(b, P)
+    step = {"pending": 0, "approved_no_run": 1, "scheduled": 2, "released": 3, "paid": 3}.get(state)
+    msg = {"returned": "This payment needs a person at Accounts Payable to look at it. We have flagged it.", "conflict": "We are double-checking our records on this invoice. A person at Accounts Payable will follow up."}.get(state)
+    return {"ok": True, "invoice": b["tranId"], "vendor": b["entityName"], "state": state, "step": step, "steps": STEPS, "line": line or msg,
+            "needs_person": state in ("returned", "conflict"), "window": E.WINDOW if state == "approved_no_run" else None,
+            "no_date_note": "We never guess a payment date. A date appears here only once it is in a scheduled run." if state in ("pending", "approved_no_run") else None}
+
+
+def ai_read(body):
+    """AI second opinion + one-sentence summary on a ticket, display only. Rules still decide."""
+    tid = int(body["ticket_id"]); c = E.build_ctx(TK[tid], P)
+    if not AI.available: return {"available": False}
+    sig, summ = AI.signals(c), AI.summary(c)
+    rules = {k: bool(v) for k, v in E.rule_signals(c, P).items() if k in E.SCHEMA_BOOL}
+    diff = [k for k in E.SCHEMA_BOOL if sig and bool(sig.get(k)) != rules.get(k, False)]
+    return {"available": True, "summary": summ, "ai_flags": [k for k, v in (sig or {}).items() if v], "rules_flags": [k for k, v in rules.items() if v], "disagree": diff, "error": None if sig else AI.last_error}
+
+
+def polish(body):
+    tid = int(body["ticket_id"]); text = BY[tid]["text"]
+    if not text: return {"available": True, "polished": None, "reason": "No draft on this ticket."}
+    if not AI.available: return {"available": False}
+    out = AI.polish(text)
+    if out is None:
+        return {"available": True, "polished": None, "problems": E.check_polish(text, AI._cached("pol", text, lambda: None) or "") if False else None, "reason": AI.last_error or "The AI rewrite changed a fact, so it was rejected and the original stays."}
+    return {"available": True, "polished": out, "reason": "Checked: every date, invoice number and reference matches the original."}
+
+
+class H(BaseHTTPRequestHandler):
+    def send(self, code, obj, ctype="application/json"):
+        b = obj if isinstance(obj, bytes) else json.dumps(obj).encode()
+        self.send_response(code); self.send_header("Content-Type", ctype); self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Content-Security-Policy", "default-src 'self'; style-src 'unsafe-inline' 'self'; script-src 'unsafe-inline' 'self'"); self.end_headers(); self.wfile.write(b)
+
+    def locked(self):
+        """Optional shared password (set APP_PASSWORD) for when the app is hosted somewhere teammates can reach."""
+        pw = os.environ.get("APP_PASSWORD")
+        if not pw: return False
+        import base64, hmac
+        try: got = base64.b64decode(self.headers.get("Authorization", "").split(" ", 1)[1]).decode().split(":", 1)[1]
+        except Exception: got = ""
+        if hmac.compare_digest(got, pw): return False
+        self.send_response(401); self.send_header("WWW-Authenticate", 'Basic realm="Team demo"'); self.end_headers(); return True
+
+    def do_GET(self):
+        if self.locked(): return
+        p = self.path.split("?")[0]
+        if p in ("/", "/index.html"): return self.send(200, open(os.path.join(ROOT, "webapp", "index.html"), "rb").read(), "text/html; charset=utf-8")
+        if p == "/api/tickets": return self.send(200, {"tickets": [ticket_row(t) for t in P.tickets], "stats": decisions_stats(), "has_key": bool(KEY),
+                                                      "key_pct": round(100 * sum(1 for t in P.tickets if match(t["id"])) / len(P.tickets), 1) if KEY else None})
+        m = re.fullmatch(r"/api/ticket/(\d+)", p)
+        if m and int(m.group(1)) in TK: return self.send(200, detail(int(m.group(1))))
+        if p == "/api/status": return self.send(200, ai_status())
+        if p == "/api/directory": return self.send(200, directory())
+        if p == "/theme.css": return self.send(200, open(os.path.join(ROOT, "webapp", "theme.css"), "rb").read(), "text/css")
+        if p.startswith("/brand/"):
+            f = os.path.join(ROOT, "webapp", "brand", os.path.basename(p))
+            if os.path.isfile(f): return self.send(200, open(f, "rb").read(), "image/svg+xml" if f.endswith(".svg") else "image/png")
+        if p == "/api/radar": return self.send(200, radar())
+        if p == "/api/proactive": return self.send(200, proactive())
+        if p == "/api/redteam": return self.send(200, redteam())
+        self.send(404, {"error": "not found"})
+
+    def do_POST(self):
+        if self.locked(): return
+        try:
+            body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
+            if self.path == "/api/portal": return self.send(200, portal(body))
+            if self.path == "/api/ai_read": return self.send(200, ai_read(body))
+            if self.path == "/api/polish": return self.send(200, polish(body))
+            if self.path == "/api/triage": return self.send(200, live(body))
+            if self.path == "/api/decision":
+                tid = int(body["ticket_id"]); dec = body["decision"]
+                if tid not in TK or dec not in ("approve", "edit", "reject"): return self.send(400, {"error": "bad decision"})
+                d = {"ticket_id": tid, "decision": dec, "edited_text": (body.get("edited_text") or "")[:5000] if dec == "edit" else None, "at": dt.datetime.now().isoformat(timespec="seconds"), "rule": BY[tid]["_rule"]}
+                DECISIONS[tid] = d; open(DEC_FILE, "a").write(json.dumps(d) + "\n")
+                return self.send(200, {"ok": True, "stats": decisions_stats()})
+        except Exception as e:
+            return self.send(400, {"error": str(e)})
+        self.send(404, {"error": "not found"})
+
+    def log_message(self, *a): pass
+
+
+if __name__ == "__main__":
+    port = int(os.environ.get("PORT", "8790"))
+    host = os.environ.get("HOST", "127.0.0.1")
+    if host != "127.0.0.1" and not os.environ.get("APP_PASSWORD"): sys.exit("Refusing to listen beyond this computer without APP_PASSWORD set.")
+    print(f"Copilot web app on http://{host}:{port}  (nothing is ever sent)")
+    HTTPServer((host, port), H).serve_forever()
