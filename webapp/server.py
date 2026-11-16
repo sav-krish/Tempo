@@ -193,7 +193,18 @@ class H(BaseHTTPRequestHandler):
         self.send_response(code); self.send_header("Content-Type", ctype); self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Content-Security-Policy", "default-src 'self'; style-src 'unsafe-inline' 'self'; script-src 'unsafe-inline' 'self'"); self.end_headers(); self.wfile.write(b)
 
+    def locked(self):
+        """Optional shared password (set APP_PASSWORD) for when the app is hosted somewhere teammates can reach."""
+        pw = os.environ.get("APP_PASSWORD")
+        if not pw: return False
+        import base64, hmac
+        try: got = base64.b64decode(self.headers.get("Authorization", "").split(" ", 1)[1]).decode().split(":", 1)[1]
+        except Exception: got = ""
+        if hmac.compare_digest(got, pw): return False
+        self.send_response(401); self.send_header("WWW-Authenticate", 'Basic realm="Team demo"'); self.end_headers(); return True
+
     def do_GET(self):
+        if self.locked(): return
         p = self.path.split("?")[0]
         if p in ("/", "/index.html"): return self.send(200, open(os.path.join(ROOT, "webapp", "index.html"), "rb").read(), "text/html; charset=utf-8")
         if p == "/api/tickets": return self.send(200, {"tickets": [ticket_row(t) for t in P.tickets], "stats": decisions_stats(), "has_key": bool(KEY),
@@ -212,6 +223,7 @@ class H(BaseHTTPRequestHandler):
         self.send(404, {"error": "not found"})
 
     def do_POST(self):
+        if self.locked(): return
         try:
             body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
             if self.path == "/api/portal": return self.send(200, portal(body))
@@ -233,5 +245,7 @@ class H(BaseHTTPRequestHandler):
 
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", "8790"))
-    print(f"Copilot web app on http://127.0.0.1:{port}  (localhost only; nothing is ever sent)")
-    HTTPServer(("127.0.0.1", port), H).serve_forever()
+    host = os.environ.get("HOST", "127.0.0.1")
+    if host != "127.0.0.1" and not os.environ.get("APP_PASSWORD"): sys.exit("Refusing to listen beyond this computer without APP_PASSWORD set.")
+    print(f"Copilot web app on http://{host}:{port}  (nothing is ever sent)")
+    HTTPServer((host, port), H).serve_forever()
