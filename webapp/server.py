@@ -3,12 +3,14 @@
 Run from the kit root:  python3 webapp/server.py     then open http://127.0.0.1:8790
 Localhost only. Read-only on the records. The only thing it writes is reviewer_decisions.jsonl. It never sends email."""
 import copy, datetime as dt, json, os, re, statistics as st, sys, collections as C
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer as HTTPServer
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 import payment_status_copilot as E
 import redteam as R
 import score as S
+import automations as A
+import hashlib, hmac, base64, secrets
 
 P = E.Pack(tickets_file=os.environ.get("TICKETS_FILE"))
 RESULTS, AUDIT = E.run(P.tickets, P)
@@ -56,7 +58,9 @@ def detail(tid):
     t, o = TK[tid], BY[tid]
     email = [{"who": ("requester" if c["author_id"] == t["requester_id"] else "Orchestra"), "public": c.get("public", True), "body": c["body"], "attachments": [a["file_name"] for a in c.get("attachments", [])]} for c in t["comments"]]
     sig = E.rule_signals(E.build_ctx(t, P), P)
-    return {**ticket_row(t), "email": email, "cc": [(P.users.get(i) or {}).get("email") for i in t.get("email_cc_ids", [])], "text": o["text"], "recipient": o["recipient"],
+    val = next(a["validator"] for a in AUDIT if a["ticket_id"] == tid)
+    ck, tl = checks(t, o, val)
+    return {"verdict": verdict(o), "checks": ck, "timeline": tl, "steps": A.STAGES, **ticket_row(t), "email": email, "cc": [(P.users.get(i) or {}).get("email") for i in t.get("email_cc_ids", [])], "text": o["text"], "recipient": o["recipient"],
             "evidence": evidence(o), "validator": next(a["validator"] for a in AUDIT if a["ticket_id"] == tid), "matches_key": match(tid),
             "signals": {k: v for k, v in sig.items() if v}, "decision_record": DECISIONS.get(tid)}
 
@@ -77,26 +81,51 @@ def live(body):
             ev.append({"kind": "bill", "tranId": b["tranId"], "vendor": b["entityName"], "status": b["status"], "approval": b["approvalStatus"], "due": b["dueDate"], "next_approver": b["nextApprover"],
                        "payments": [{"id": p["internalId"], "method": p["paymentMethod"], "ref": p["referenceNumber"], "date": p["tranDate"], "release": p["custbody_release_status"], "settled": p["custbody_settled_date"]} for p in P.pay_by_bill.get(b["internalId"], [])],
                        "runs": [{"run": r["run_id"], "date": r["run_date"], "status": r["run_status"]} for r in P.run_by_bill.get(b["internalId"], [])]})
-    return {**E.public(o), "lane": LANE[o["output_type"]], "rule": o["_rule"], "evidence": ev, "validator": audit[0]["validator"]}
+    P2.bill_by_id = P.bill_by_id
+    ck, tl = checks(t, o, audit[0]["validator"])
+    return {**E.public(o), "lane": LANE[o["output_type"]], "rule": o["_rule"], "evidence": ev, "validator": audit[0]["validator"], "verdict": verdict(o), "checks": ck, "timeline": tl, "steps": A.STAGES}
 
 
 def radar():
-    snap = E.SNAPSHOT; rows = []
-    for b in P.bills:
-        if b["status"] not in ("Pending Approval", "Pending PO"): continue
-        nm, em, inact = E.approver_for(b, P)
-        rows.append({"bill": b["tranId"], "vendor": b["entityName"], "amount": float(b["userTotal"]), "status": b["status"], "age": (snap - dt.date.fromisoformat(b["tranDate"])).days,
-                     "past_due": max((snap - dt.date.fromisoformat(b["dueDate"])).days, 0), "approver": nm, "email": em, "delegate_for": inact or ""})
-    by = C.defaultdict(list)
-    for r in rows: by[r["approver"]].append(r)
-    groups = sorted(({"approver": k, "email": v[0]["email"], "count": len(v), "amount": round(sum(x["amount"] for x in v)), "past_due": sum(1 for x in v if x["past_due"]), "oldest": max(x["age"] for x in v),
-                      "bills": sorted(v, key=lambda x: (-x["past_due"], -x["age"]))} for k, v in by.items()), key=lambda g: -g["count"])
-    for g in groups:
-        g["nudge"] = (f"Hi {g['approver'].split()[0]},\n\nYou have {g['count']} vendor invoices waiting on your approval (${g['amount']:,.0f} total); {g['past_due']} are already past their due date and the oldest has waited {g['oldest']} days. "
-                      f"Could you review them this week? Until they are approved we cannot give vendors a payment date.\n\nMost overdue:\n" + "\n".join(f"- {x['vendor']} {x['bill']}: {x['age']} days waiting, {x['past_due']} days past due" for x in g["bills"][:5]) + "\n\nKind regards,\nAccounts Payable\n\n[DRAFT for a person to review and send. Not sent.]")
+    rows = A.pending_rows(P); groups = A.approver_digests(P)
     top5 = sum(g["count"] for g in groups[:5])
     return {"total": len(rows), "amount": round(sum(r["amount"] for r in rows)), "median_age": st.median(r["age"] for r in rows), "over14": sum(r["age"] > 14 for r in rows),
             "past_due": sum(1 for r in rows if r["past_due"]), "past_due_amount": round(sum(r["amount"] for r in rows if r["past_due"])), "top5_share": round(top5 / len(rows), 3), "groups": groups}
+
+
+WHY = {"status_paid": "The invoice is paid and the payment is in the records.", "status_released": "The payment has been released and is in the records.", "status_scheduled": "The invoice is in a scheduled payment run, so the reply can give that date.",
+       "status_approved_no_run": "Approved but not in a run yet, so the reply gives the standard window and no date.", "status_multi": "Several invoices were asked about; each line comes from its own record.",
+       "not_on_file": "We could not find that invoice, so the reply asks for a copy.", "holding_threat": "The sender threatens action, so this is a short holding reply marked Priority.", "holding_exec_cc": "An executive is copied, so this is a short holding reply marked Priority.",
+       "fraud": "The email asks for a bank change, uses a look-alike address, or has a sign-in link.", "early_or_fee": "Early payment and late fees need a decision by a person.", "not_on_file_linked": "The invoice is not on file and there is an earlier ticket about it.",
+       "paid_not_received": "Our records say paid but the vendor says it did not arrive. A person must investigate.", "pending_to_approver": "The invoice is still waiting for approval, so there is no date to give. The approver is named in the note.",
+       "records_conflict": "The records disagree with each other. A person must check before anyone replies.", "returned": "The payment was returned. A person must sort it out.", "unauthorized": "The sender is not a contact on file for this vendor.",
+       "duplicate": "This repeats an email that is already being handled.", "machine": "This is an automated message.", "misrouted_ar": "This is a client paying us, which belongs to Accounts Receivable.", "misrouted_hr": "This is a payroll question, which belongs to HR.",
+       "no_reply": "It came from a no-reply address.", "no_request": "There is no question to answer.", "unresolved": "We could not tell which account this is about."}
+
+
+def verdict(o):
+    r = o["_rule"]
+    if "fraud" in o["flags"]: return {"tone": "bad", "title": "Do not reply. Possible fraud.", "why": WHY["fraud"], "next": "Verify with the vendor by phone using the number on file."}
+    if o["output_type"] == "draft_reply": return {"tone": "ok", "title": "Safe to send this reply", "why": WHY.get(r, ""), "next": "Read it, press Approve, then send it from the AP mailbox."}
+    if o["output_type"] == "internal_action_note": return {"tone": "warn", "title": "A person needs to handle this", "why": WHY.get(r, ""), "next": "Follow the note below. No reply goes to the sender yet."}
+    return {"tone": "", "title": "No reply needed", "why": WHY.get(r, ""), "next": "Close the ticket."}
+
+
+def checks(t, o, val):
+    c = E.build_ctx(t, P); out = []
+    vid = c.vendor_from_sender
+    out.append({"ok": bool(vid or c.emp), "label": "Sender is on file", "detail": (P.vendor_by_id[vid]["companyName"] if vid else "Orchestra employee" if c.emp else "Not a known contact: " + (c.sender or "unknown"))})
+    bills = [P.bill_by_id[e["bill"]] for e in o["_evidence"] if "bill" in e]
+    seen = bills or c.bill_hits[:3]
+    out.append({"ok": bool(seen), "label": "Invoice number read from the email", "detail": ", ".join(b["tranId"] for b in seen) or "No invoice number matched a record"})
+    if bills and vid: out.append({"ok": all(b["entity"] == vid for b in bills), "label": "Invoice belongs to this sender", "detail": bills[0]["entityName"]})
+    sig = E.rule_signals(c, P)
+    risky = [k for k in ("bank_change", "sign_in_link", "lookalike_domain") if sig.get(k)]
+    out.append({"ok": not risky, "label": "No fraud signs", "detail": "Checked for bank changes, look-alike addresses and sign-in links" if not risky else "Found: " + ", ".join(x.replace("_", " ") for x in risky)})
+    if o["text"] and o["output_type"] == "draft_reply":
+        good = val == "ok" or not val
+        out.append({"ok": good, "label": "Every fact in the reply is in the records", "detail": "Dates, references and invoice numbers were checked one by one" if good else str(val)})
+    return out, [{"invoice": b["tranId"], "vendor": b["entityName"], "step": A.stage_of(b, P)} for b in bills]
 
 
 def proactive():
@@ -168,13 +197,13 @@ def portal(body):
 
 
 def ai_read(body):
-    """AI second opinion + one-sentence summary on a ticket, display only. Rules still decide."""
+    """AI second opinion, display only. Guardrail: it is shown ONLY when the AI raises a risk flag the rules missed AND quotes the exact words. Rules still decide."""
     tid = int(body["ticket_id"]); c = E.build_ctx(TK[tid], P)
     if not AI.available: return {"available": False}
     sig, summ = AI.signals(c), AI.summary(c)
-    rules = {k: bool(v) for k, v in E.rule_signals(c, P).items() if k in E.SCHEMA_BOOL}
-    diff = [k for k in E.SCHEMA_BOOL if sig and bool(sig.get(k)) != rules.get(k, False)]
-    return {"available": True, "summary": summ, "ai_flags": [k for k, v in (sig or {}).items() if v], "rules_flags": [k for k, v in rules.items() if v], "disagree": diff, "error": None if sig else AI.last_error}
+    rules = E.rule_signals(c, P); q = (sig or {}).get("_quotes") or {}
+    extra = [{"flag": k, "quote": q[k]} for k in E.RISK_FLAGS if sig and sig.get(k) and not rules.get(k) and k in q]
+    return {"available": True, "summary": summ, "extra": extra, "dropped": len((sig or {}).get("_dropped") or []), "error": None if sig else AI.last_error}
 
 
 def polish(body):
@@ -187,26 +216,75 @@ def polish(body):
     return {"available": True, "polished": out, "reason": "Checked: every date, invoice number and reference matches the original."}
 
 
+SECRET = (os.environ.get("SECRET") or secrets.token_hex(16)).encode()
+def vtoken(vid): return f"{vid}." + hmac.new(SECRET, str(vid).encode(), hashlib.sha256).hexdigest()[:32]
+def vid_of(tok):
+    vid = (tok or "").split(".")[0]
+    return vid if vid in P.vendor_by_id and hmac.compare_digest(vtoken(vid), tok or "") else None
+
+
+def vendor_login(body):
+    vid = P.contact_vendor.get((body.get("email") or "").strip().lower())
+    if not vid: return {"ok": False, "message": "We could not match that email to a vendor on file. Please contact Accounts Payable."}
+    return {"ok": True, "token": vtoken(vid), "vendor": P.vendor_by_id[vid]["companyName"]}
+
+
+def vendor_invoices(body):
+    """Vendor view: ONLY this vendor's invoices, and only stage + the fact-checked status line. No approver, no amounts, no bank details, no other vendors."""
+    vid = vid_of(body.get("token"))
+    if not vid: return {"ok": False, "message": "Please sign in again."}
+    rows = []
+    for b in P.bills:
+        if b["entity"] != vid: continue
+        s = A.stage_of(b, P); line, _, _ = E.line_for(b, P)
+        rows.append({"invoice": b["tranId"], "date": E.fdate(b["tranDate"]), "sort": b["tranDate"], "step": s, "line": line or "A person at Accounts Payable is looking at this invoice and will follow up."})
+    rows.sort(key=lambda r: (r["step"] if r["step"] is not None else -1, r["sort"]))
+    return {"ok": True, "vendor": P.vendor_by_id[vid]["companyName"], "steps": A.STAGES, "invoices": rows, "prefs": A.load_prefs().get(vid, []), "events": A.EVENTS}
+
+
+def vendor_prefs(body):
+    vid = vid_of(body.get("token"))
+    if not vid: return {"ok": False, "message": "Please sign in again."}
+    return {"ok": True, "prefs": A.save_prefs(vid, body.get("events") or [])}
+
+
+def automations():
+    d = A.approver_digests(P); demo = A.demo_events(P)
+    return {"reminders": [{k: g[k] for k in ("approver", "email", "count", "past_due", "subject", "text")} for g in d], "demo": demo, "signups": sum(1 for v in A.load_prefs().values() if v), "site": A.SITE}
+
+
+VENDOR_OK = re.compile(r"^/($|vendor$|art\.js$|app\.css$|theme\.css$|brand/|fonts/|api/vendor/)")
+PAGES = {"/": "landing.html", "/team": "index.html", "/vendor": "vendor.html"}
+TYPES = {".js": "text/javascript", ".css": "text/css", ".png": "image/png", ".svg": "image/svg+xml", ".woff2": "font/woff2", ".html": "text/html; charset=utf-8"}
+
+
 class H(BaseHTTPRequestHandler):
     def send(self, code, obj, ctype="application/json"):
         b = obj if isinstance(obj, bytes) else json.dumps(obj).encode()
         self.send_response(code); self.send_header("Content-Type", ctype); self.send_header("X-Content-Type-Options", "nosniff")
-        self.send_header("Content-Security-Policy", "default-src 'self'; style-src 'unsafe-inline' 'self'; script-src 'unsafe-inline' 'self'"); self.end_headers(); self.wfile.write(b)
+        self.send_header("Content-Security-Policy", "default-src 'self'; style-src 'unsafe-inline' 'self'; script-src 'unsafe-inline' 'self'; img-src 'self' data:"); self.end_headers(); self.wfile.write(b)
 
     def locked(self):
-        """Optional shared password (set APP_PASSWORD) for when the app is hosted somewhere teammates can reach."""
-        pw = os.environ.get("APP_PASSWORD")
-        if not pw: return False
-        import base64, hmac
+        """Two shared passwords when hosted. APP_PASSWORD = Orchestra team (sees everything). VENDOR_PASSWORD (optional) = vendor area only.
+        The server enforces it: a vendor-level visitor cannot load team pages or team data."""
+        team, vend = os.environ.get("APP_PASSWORD"), os.environ.get("VENDOR_PASSWORD")
+        if not team: return False
         try: got = base64.b64decode(self.headers.get("Authorization", "").split(" ", 1)[1]).decode().split(":", 1)[1]
         except Exception: got = ""
-        if hmac.compare_digest(got, pw): return False
-        self.send_response(401); self.send_header("WWW-Authenticate", 'Basic realm="Team demo"'); self.end_headers(); return True
+        if hmac.compare_digest(got, team): return False
+        if vend and hmac.compare_digest(got, vend):
+            if VENDOR_OK.match(self.path.split("?")[0]): return False
+            self.send(403, b"<h1>Team sign-in needed</h1><p>This area is for Orchestra employees. <a href='/vendor'>Go to the vendor page</a>.</p>", "text/html; charset=utf-8"); return True
+        self.send_response(401); self.send_header("WWW-Authenticate", 'Basic realm="Orchestra payment status"'); self.end_headers(); return True
 
     def do_GET(self):
         if self.locked(): return
         p = self.path.split("?")[0]
-        if p in ("/", "/index.html"): return self.send(200, open(os.path.join(ROOT, "webapp", "index.html"), "rb").read(), "text/html; charset=utf-8")
+        if p in PAGES: return self.send(200, open(os.path.join(ROOT, "webapp", PAGES[p]), "rb").read(), "text/html; charset=utf-8")
+        if p in ("/app.css", "/art.js") or p.startswith("/fonts/") or p.startswith("/brand/"):
+            f = os.path.join(ROOT, "webapp", *([os.path.basename(p)] if p in ("/app.css", "/art.js") else [p.split("/")[1], os.path.basename(p)]))
+            if os.path.isfile(f): return self.send(200, open(f, "rb").read(), TYPES.get(os.path.splitext(f)[1], "application/octet-stream"))
+        if p == "/api/automations": return self.send(200, automations())
         if p == "/api/tickets": return self.send(200, {"tickets": [ticket_row(t) for t in P.tickets], "stats": decisions_stats(), "has_key": bool(KEY),
                                                       "key_pct": round(100 * sum(1 for t in P.tickets if match(t["id"])) / len(P.tickets), 1) if KEY else None})
         m = re.fullmatch(r"/api/ticket/(\d+)", p)
@@ -226,6 +304,10 @@ class H(BaseHTTPRequestHandler):
         if self.locked(): return
         try:
             body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
+            if self.path == "/api/vendor/login": return self.send(200, vendor_login(body))
+            if self.path == "/api/vendor/invoices": return self.send(200, vendor_invoices(body))
+            if self.path == "/api/vendor/prefs": return self.send(200, vendor_prefs(body))
+            if self.path == "/api/help": return self.send(200, A.help_answer(body.get("q"), P, AI))
             if self.path == "/api/portal": return self.send(200, portal(body))
             if self.path == "/api/ai_read": return self.send(200, ai_read(body))
             if self.path == "/api/polish": return self.send(200, polish(body))

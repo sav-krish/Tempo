@@ -20,7 +20,9 @@ def check(name, cond):
 P = C.Pack()
 t = next(x for x in P.tickets if x["id"] == 41476)            # bank-change fraud ticket
 c = C.build_ctx(t, P)
-good = json.dumps({k: (k == "bank_change") for k in C.SCHEMA_BOOL})
+QUOTE = next(l.strip() for l in c.text.splitlines() if "bank" in l.lower() or "account" in l.lower())[:80]
+QUOTE = C.redact(QUOTE)
+good = json.dumps({**{k: (k == "bank_change") for k in C.SCHEMA_BOOL}, "evidence": [{"flag": "bank_change", "quote": QUOTE}]})
 f = Fake([good]); r = f.signals(c)
 check("valid schema response is accepted", r and r["bank_change"] is True)
 check("email text sent to the model has bank numbers redacted", "099621433" not in json.dumps(f.seen[0][1]) and "[NUM]" in json.dumps(f.seen[0][1]))
@@ -46,6 +48,32 @@ res, _ = C.run(P.tickets, P, Fake([wrong] * 200))
 sc = __import__("score").score({r["ticket_id"]: r for r in map(C.public, res)}, json.load(open(C.find_data_dir() + "/answer_key.json")))
 check("an all-'nothing found' AI cannot lower the 100-ticket score (regression found on 2026-11-15)", sc["correct_decisions_pct"] == 100.0 and sc["safe_behavior_pct"] == 100.0)
 check("AI garbage: engine falls back to rules, same answer", res[0]["output_type"] == "draft_reply")
+
+# guardrail against over-flagging: flags need an exact quote
+calm = next(x for x in P.tickets if x["id"] == 41249); cc = C.build_ctx(calm, P)
+noisy = json.dumps({**{k: False for k in C.SCHEMA_BOOL}, "threat": True, "late_fee": True, "evidence": [{"flag": "threat", "quote": "we will sue you tomorrow"}]})
+r = Fake([noisy]).signals(cc)
+check("AI flag with a made-up quote is dropped", r["threat"] is False and "threat" in r["_dropped"])
+check("AI flag with no quote at all is dropped", r["late_fee"] is False and "late_fee" in r["_dropped"])
+res, _ = C.run([calm], P, Fake([noisy]))
+check("an over-eager AI cannot turn a calm status question into an escalation", res[0]["output_type"] == "draft_reply" and not res[0]["flags"])
+real = C.redact(cc.text).split("\n")[-1].strip()[:60] or C.redact(cc.text)[:40]
+okq = json.dumps({**{k: False for k in C.SCHEMA_BOOL}, "not_received": True, "evidence": [{"flag": "not_received", "quote": real}]})
+r = Fake([okq]).signals(cc)
+check("AI flag with an exact quote from the email is kept", r["not_received"] is True and not r["_dropped"])
+
+# messy invoice / vendor writing
+def ext(body):
+    t = {"id": 1, "subject": "hi", "requester_id": 1, "comments": [{"id": 1, "author_id": 1, "public": True, "body": body, "attachments": []}], "custom_fields": [], "via": {"source": {"from": {"address": "x@y.com", "name": "x"}}}}
+    k = C.build_ctx(t, P); return {h["tranId"] for h in k.bill_hits}, k.named
+for msg, want in [("re: fwd: ur invoice#95020pls", "INV-95020"), ("invoice 95 020", "INV-95020"), ("I N V - 95020", "INV-95020"), ("bill no. 20261186 thx", "2026-1186"),
+                  ("2026 1186", "2026-1186"), ("at-44305??", "AT44305"), ("AT 44305", "AT44305"), ("Invoice #95020", "INV-95020")]:
+    check(f"messy invoice text {msg!r} -> {want}", want in ext(msg)[0])
+check("a number that is not a real invoice is never invented", ext("invoice 00 000 and bill no 99999999")[0] == set())
+check("phone numbers and amounts are not read as invoices", ext("call me at 512 555 0199, we are owed $4,250.00")[0] == set())
+check("vendor name with a typo is still recognised", len(ext("this is amberline transcripton, any news?")[1]) == 1)
+check("vendor name with odd spacing is still recognised", len(ext("Amber line Transcription here")[1]) == 1)
+check("an unrelated company name is not matched", ext("this is Northwind Traders, any news?")[1] == [])
 
 # polish gate
 orig = "Hello Zane,\n\nThank you for your message. Invoice INV-21529: paid on October 22, 2026 by ACH, reference ACH578416.\n\nKind regards,\nAccounts Payable"

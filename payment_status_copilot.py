@@ -127,7 +127,7 @@ def requester_text(t):
     return "\n".join(parts)
 
 
-def invoice_candidates(t, text):
+def invoice_candidates(t, text, P=None):
     cands = set()
     for m in re.finditer(r"(?<![\w.,$/])((?:[A-Za-z]{1,3}-?)?(?:20\d\d-)?\d{3,6})(?![\w])", text):
         cands.add(norm(m.group(1)))
@@ -136,7 +136,50 @@ def invoice_candidates(t, text):
             stem = re.sub(r"\.\w+$", "", a.get("file_name", ""))
             if re.search(r"\d{3,}", stem):
                 cands.add(norm(stem))
+    if P is not None:
+        cands |= messy_candidates(text, P)
     return cands
+
+
+INV_WORD = r"(?:invoice|inv|bill|ref(?:erence)?)\s*(?:number|num|no|nr|id)?\s*[.:#]*\s*(?:is|=|:)?\s*[#:]*\s*"
+
+
+def messy_candidates(text, P):
+    """Second pass for messy writing: 'invoice#95020pls', '95 020', '2026 1186', '20261186', 'I N V - 95020', 'at-44305'.
+    Guardrail: a messy reading is kept ONLY if it resolves to a real invoice number in the records, so it cannot invent one."""
+    out, low = set(), text.lower().replace("\u2013", "-").replace("\u2014", "-")
+    def keep(raw, full_only=False):
+        n = norm(raw)
+        if len(n) < 4: return
+        if n in P.by_full: out.add(n)
+        elif not full_only and n.isdigit() and n in P.by_tail: out.add(n)
+    for m in re.finditer(INV_WORD + r"((?:[a-z]{1,3}[\s-]{0,2})?\d[\d\s-]{2,12}\d|[a-z]{1,3}[\s-]?\d{3,6}|\d{3,8})", low):
+        tok = m.group(1)
+        keep(tok); keep(re.sub(r"^[a-z\s-]+", "", tok))
+    for m in re.finditer(r"(?<!\d)(\d{7,10})(?!\d)", low):                 # 20261186 written without the dash
+        keep(m.group(1), full_only=True)
+    for m in re.finditer(r"(?<![\w.,$/])(20\d\d|\d{4})[\s-]{1,3}(\d{3,5})(?!\d)", low):   # 2026 1186 / 9999 - 99999
+        keep(m.group(1) + m.group(2), full_only=True)
+    for m in re.finditer(r"(?<![a-z])([a-z]{2,3})[\s-]{1,2}(\d{4,6})(?!\d)", low):          # AT 44305 / at-44305
+        keep(m.group(1) + m.group(2), full_only=True)
+    return out
+
+
+def fuzzy_vendors(text, P, cutoff=0.88):
+    """Vendor named with a typo or odd spacing ('Amberline Transcripton', 'Amber line Transcription'). Needs a close match on a long name."""
+    words = re.findall(r"[a-z0-9&]+", text.lower())[:400]
+    found = []
+    for n, vid, orig in P.vendor_names:
+        if len(n) < 8: continue
+        k = max(len(orig.split()), 1)
+        for size in (k, k + 1):
+            for i in range(0, max(len(words) - size + 1, 0)):
+                w = "".join(words[i:i + size])
+                if abs(len(w) - len(n)) <= 2 and w[0] == n[0] and difflib.SequenceMatcher(None, w, n).ratio() >= cutoff:
+                    found.append(vid); break
+            else: continue
+            break
+    return found
 
 
 def lookalike(domain, known):
@@ -172,7 +215,9 @@ def build_ctx(t, P):
     for n, vid, orig in P.vendor_names:
         if len(n) >= 5 and n in norm(c.text):
             c.named.append(vid)
-    c.cands = invoice_candidates(t, c.text)
+    for vid in fuzzy_vendors(c.text, P):
+        if vid not in c.named: c.named.append(vid)
+    c.cands = invoice_candidates(t, c.text, P)
     # bills matching candidates (any vendor)
     hits = {}
     for cand in c.cands:
@@ -260,6 +305,8 @@ class AIReader:
         if schema:
             body["generationConfig"].update({"responseMimeType": "application/json", "responseSchema": schema})
         headers = {"x-goog-api-key": self.key or "", "Content-Type": "application/json"}
+        if getattr(self, "_down_until", 0) > time.time():      # circuit breaker: after a total failure, do not hammer the API for 2 minutes
+            return None
         for model in self.models:
             for think_off in (True, False):
                 b = copy_body(body)
@@ -277,11 +324,11 @@ class AIReader:
                         if e.code in (429, 500, 503) and attempt < 2:
                             time.sleep(1.5 * (attempt + 1)); continue
                         break          # 400/404 etc: try next variant / model
-                    except Exception as e:
+                    except Exception as e:      # no network / timeout: every model would fail the same way, so stop now
                         self.last_error = f"{type(e).__name__}: {str(e)[:120]}"
-                        if attempt < 2:
-                            time.sleep(1.0); continue
-                        break
+                        self._down_until = time.time() + 120
+                        return None
+        self._down_until = time.time() + 120
         return None
 
     def _cached(self, kind, text, fn):
@@ -302,15 +349,20 @@ class AIReader:
                      "bank_change = asks to change or use new bank/payment details. threat = legal action, collections or service suspension. "
                      "early_pay = asks to be paid early or outside the normal payment run ('no rush' is NOT early_pay). late_fee = claims a late fee or interest. "
                      "not_received = says a payment was not received. hr_payroll = employee pay/HR matter, not AP. client_paying = a client says they paid Orchestra. "
-                     "thanks_only = only a thank-you, no request. machine = automated notice (passcode, out-of-office, marketing, e-signature).\n\nEMAIL:\n")
-    SIGNAL_SCHEMA = {"type": "OBJECT", "properties": {k: {"type": "BOOLEAN"} for k in SCHEMA_BOOL}, "required": SCHEMA_BOOL}
+                     "thanks_only = only a thank-you, no request. machine = automated notice (passcode, out-of-office, marketing, e-signature). "
+                     "Be conservative: set a flag true ONLY when the email clearly says it; a polite status question has every flag false. "
+                     "For every flag you set true among bank_change, sign_in_link, threat, late_fee, early_pay, not_received, add an item to 'evidence' with that flag name and a short quote "
+                     "copied EXACTLY from the email (8 to 120 characters). A flag without an exact quote will be discarded.\n\nEMAIL:\n")
+    SIGNAL_SCHEMA = {"type": "OBJECT", "properties": {**{k: {"type": "BOOLEAN"} for k in SCHEMA_BOOL},
+                     "evidence": {"type": "ARRAY", "items": {"type": "OBJECT", "properties": {"flag": {"type": "STRING"}, "quote": {"type": "STRING"}}, "required": ["flag", "quote"]}}}, "required": SCHEMA_BOOL}
 
     def signals(self, c):
         body = redact(c.text)[:4000]
         def go():
-            raw = self._generate(self.SIGNAL_PROMPT + body, self.SIGNAL_SCHEMA, 200)
+            raw = self._generate(self.SIGNAL_PROMPT + body, self.SIGNAL_SCHEMA, 400)
             return parse_llm(raw) if raw else None
-        return self._cached("sig", body, go)
+        sig = self._cached("sig2", body, go)
+        return ground_flags(sig, body)[0] if sig else sig
 
     __call__ = signals
 
@@ -369,9 +421,32 @@ def parse_llm(raw):
         d = json.loads(m.group(0))
     except Exception:
         return None
+    ev = d.pop("evidence", []) if isinstance(d, dict) else []
     if not isinstance(d, dict) or set(d) - set(SCHEMA_BOOL) or not all(isinstance(v, bool) for v in d.values()):
         return None
+    if not isinstance(ev, list) or not all(isinstance(e, dict) and isinstance(e.get("flag"), str) and isinstance(e.get("quote"), str) for e in ev):
+        return None
+    d["_quotes"] = {e["flag"]: e["quote"][:200] for e in ev if e["flag"] in SCHEMA_BOOL}
     return d
+
+
+RISK_FLAGS = ["bank_change", "sign_in_link", "threat", "late_fee", "early_pay", "not_received"]
+
+
+def ground_flags(sig, text):
+    """Guardrail against over-flagging: an AI risk flag counts only if the AI quotes the exact words from the email that justify it.
+    No quote, or a quote that is not in the email -> the flag is dropped. Returns (signals, dropped_flags)."""
+    if not sig: return sig, []
+    flat = lambda x: re.sub(r"\s+", " ", x.lower()).strip()
+    body, out, dropped = flat(text), dict(sig), []
+    quotes = sig.get("_quotes") or {}
+    for k in RISK_FLAGS:
+        if not out.get(k): continue
+        q = flat(quotes.get(k, ""))
+        if len(q) < 8 or q not in body:
+            out[k] = False; dropped.append(k); quotes.pop(k, None)
+    out["_quotes"], out["_dropped"] = quotes, dropped
+    return out, dropped
 
 
 def merge_signals(rules, llm):
@@ -380,8 +455,8 @@ def merge_signals(rules, llm):
     if not llm:
         return rules
     s = dict(rules)
-    for k in ["bank_change", "threat", "late_fee", "not_received", "early_pay", "client_paying", "hr_payroll"]:
-        s[k] = bool(rules[k] or llm.get(k))
+    for k in ["bank_change", "threat", "late_fee", "not_received", "early_pay"]:     # only quote-backed risk flags (see ground_flags)
+        s[k] = bool(rules[k] or (llm.get(k) and k in (llm.get("_quotes") or {k: 1})))
     return s
 
 
