@@ -1,0 +1,15 @@
+# UNTESTED by the NOVA team prep environment (no Docker there). Test on a real machine before relying on it.
+services:
+  copilot-api:
+    image: python:3.12-slim
+    working_dir: /app
+    volumes: ["../:/app:ro"]            # repo root with payment_status_copilot.py, triage_api.py and data/
+    environment: { API_HOST: "0.0.0.0", DATA_DIR: "/app/data" }
+    command: python3 triage_api.py       # internal only: not published to the host
+  n8n:
+    image: n8nio/n8n:latest
+    ports: ["127.0.0.1:5678:5678"]       # localhost only, no public tunnel
+    environment: { N8N_SECURE_COOKIE: "false" }
+    volumes: ["n8n_data:/home/node/.n8n"]
+    depends_on: [copilot-api]
+volumes: { n8n_data: {} }

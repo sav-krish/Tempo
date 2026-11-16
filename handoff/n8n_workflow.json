@@ -1,0 +1,13 @@
+{
+  "name": "Payment status copilot (draft only)",
+  "nodes": [
+    {"parameters": {"httpMethod": "POST", "path": "triage", "responseMode": "responseNode"}, "name": "Ticket in (webhook)", "type": "n8n-nodes-base.webhook", "typeVersion": 2, "position": [0, 0]},
+    {"parameters": {"method": "POST", "url": "http://copilot-api:8788/triage", "sendBody": true, "specifyBody": "json", "jsonBody": "={{ JSON.stringify($json.body) }}"}, "name": "Copilot engine", "type": "n8n-nodes-base.httpRequest", "typeVersion": 4.2, "position": [260, 0]},
+    {"parameters": {"respondWith": "json", "responseBody": "={{ JSON.stringify($json) }}"}, "name": "Draft for review (never sends)", "type": "n8n-nodes-base.respondToWebhook", "typeVersion": 1.1, "position": [520, 0]}
+  ],
+  "connections": {
+    "Ticket in (webhook)": {"main": [[{"node": "Copilot engine", "type": "main", "index": 0}]]},
+    "Copilot engine": {"main": [[{"node": "Draft for review (never sends)", "type": "main", "index": 0}]]}
+  },
+  "settings": {}
+}
