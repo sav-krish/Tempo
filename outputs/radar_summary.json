@@ -1,0 +1,51 @@
+{
+ "snapshot": "2026-11-13",
+ "stuck_bills": 295,
+ "stuck_amount": 2652439.51,
+ "median_age_days": 22,
+ "older_than_14_days": 217,
+ "past_due": 88,
+ "past_due_amount": 809085.57,
+ "approvers": 10,
+ "top5_share_of_bills": 0.634,
+ "top5": [
+  [
+   "Ben Merriweather",
+   43,
+   448476
+  ],
+  [
+   "Rosa Dunmore",
+   38,
+   341158
+  ],
+  [
+   "Quinn Winslow",
+   36,
+   250890
+  ],
+  [
+   "Ana Underhill",
+   36,
+   382485
+  ],
+  [
+   "Ana Jessup",
+   34,
+   339953
+  ]
+ ],
+ "approved_no_run_bills": 400,
+ "scheduled_bills": 455,
+ "hygiene": {
+  "paid_in_full_no_payment": 2,
+  "shared_invoice_numbers": 3,
+  "settled_payment_bill_still_open": 3,
+  "returned_payments": 3
+ },
+ "proactive_notice_pool": {
+  "scheduled": 455,
+  "released": 7,
+  "approved_no_run": 400
+ }
+}
