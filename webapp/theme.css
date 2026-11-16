@@ -1,9 +1,8 @@
-/* ORCHESTRA THEME. Olive #26330F and mint #EBFEDC come from Orchestra's site and logo; the rest is neutral so the page is not all green.
-   Edit only this file to change the look. The logo is webapp/brand/logo.png (the file Orchestra's team supplied). */
+/* ORCHESTRA THEME. Olive #26330F and mint #EBFEDC come from Orchestra's site and logo; the rest is neutral.
+   Edit only this file to change the look. Logo: webapp/brand/logo.png. Font: Inter (self-hosted, webapp/fonts). */
 :root{
-  --bg:#fbfbf9; --card:#ffffff; --ink:#1c2410; --ink2:#6b7163; --line:#e4e6de; --fill:#f1f2ec;
+  --bg:#fafaf8; --card:#ffffff; --ink:#1a2110; --ink2:#666c5e; --line:#e6e8e0; --fill:#f2f3ee;
   --brand:#26330f; --brand-ink:#ebfedc; --mint:#ebfedc; --mint-ink:#26330f;
-  --ok:#1f7a3a; --okbg:#e6f6e4; --warn:#8a5a00; --warnbg:#fdf3d3; --bad:#b3261e; --badbg:#fde9e6;
-  --font:-apple-system,BlinkMacSystemFont,"SF Pro Display","SF Pro Text","Inter","Segoe UI",Roboto,Helvetica,Arial,sans-serif;
-  --serif:"New York","Iowan Old Style",Georgia,serif;
+  --ok:#1f7a3a; --okbg:#e7f6e5; --warn:#8a5a00; --warnbg:#fdf3d3; --bad:#b3261e; --badbg:#fde9e6;
+  --font:"Inter",-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
 }

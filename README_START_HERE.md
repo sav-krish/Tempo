@@ -18,3 +18,13 @@ For Thursday's new tickets: `TICKETS_FILE=data/new_tickets.json python3 webapp/s
 4. `python3 webapp/server.py` -> http://127.0.0.1:8790 . Header should say "AI on".
 5. Branding: put a logo at `webapp/brand/logo.svg` and edit colors in `webapp/theme.css`.
 Full team guide: see the "NOVA x Orchestra: Team Guide" doc.
+
+
+## NEW (Nov 16): roles, automations, help
+- **Three pages:** `/` (choose who you are), `/vendor` (a vendor sees only their own invoices), `/team` (Orchestra employees: everything).
+- **Passwords when hosted:** `APP_PASSWORD` = team (everything). Optional `VENDOR_PASSWORD` = vendor page only; the server refuses team pages and data to it.
+- **Automations:** `python3 automations.py run` builds daily approver reminders, new-invoice alerts and vendor stage updates into `outbox/<date>/` as drafts. It never sends.
+  `.github/workflows/daily-reminders.yml` runs it every weekday 8 AM Central; download the drafts from the run page in the Actions tab.
+- **Help assistant:** answers only from `webapp/faq.json` and the records. Edit that file to change the answers.
+- **Tests:** `python3 test_ai_layer.py` and `python3 test_automations.py` should both end with ALL PASS.
+- Vendor notification sign-ups are stored in `.state/` and reset when a free Render instance restarts.
