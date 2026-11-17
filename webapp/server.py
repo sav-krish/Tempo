@@ -265,7 +265,7 @@ def approve_reply(tid, text, source, who):
     if probs: return None, probs
     d = {"ticket_id": tid, "to": o["recipient"], "subject": "Re: " + TK[tid]["subject"], "text": text, "source": source if source in ("gemini", "standard", "edited") else "standard",
          "by": (who or {}).get("name") or "Reviewer", "at": dt.datetime.now().isoformat(timespec="minutes").replace("T", " "), "status": "Approved, ready to send"}
-    APPROVED_REPLIES[:] = [x for x in APPROVED_REPLIES if x["ticket_id"] != tid] + [d]
+    APPROVED_REPLIES[:] = [x for x in APPROVED_REPLIES if x.get("ticket_id") != tid] + [d]
     os.makedirs(A.STATE_DIR, exist_ok=True); open(SENT_FILE, "a").write(json.dumps(d) + "\n")
     return d, []
 
@@ -468,11 +468,77 @@ def vendor_invoices(body, who=None):
         if b["entity"] != vid: continue
         s = A.stage_of(b, P); line, _, _ = E.line_for(b, P); kd = A.key_date(b, P)
         status = A.KEYS[s] if s is not None else "review"; counts[status] += 1
-        rows.append({"invoice": b["tranId"], "date": E.fdate(b["tranDate"]), "due": E.fdate(b["dueDate"]), "sort": b["tranDate"], "step": s, "status": status,
+        rows.append({"id": b["internalId"], "invoice": b["tranId"], "date": E.fdate(b["tranDate"]), "due": E.fdate(b["dueDate"]), "sort": b["tranDate"], "step": s, "status": status,
                      "key_label": kd[0] if kd else None, "key_date": kd[1] if kd else None, "line": line or "A person at Accounts Payable is looking at this invoice and will follow up."})
     rows.sort(key=lambda r: (r["step"] if r["step"] is not None else -1, r["sort"]))
     return {"ok": True, "vendor": P.vendor_by_id[vid]["companyName"], "steps": A.STAGES, "keys": A.KEYS, "invoices": rows, "counts": counts, "total": len(rows),
-            "as_of": E.fdate(E.SNAPSHOT.isoformat()), "prefs": A.load_prefs().get(vid, []), "events": A.EVENTS}
+            "as_of": E.fdate(E.SNAPSHOT.isoformat()), "prefs": A.load_prefs().get(vid, []), "events": A.EVENTS, "staff": bool(who and who["role"] == "ap" and AUTH_ON)}
+
+
+def notice_core(b, event):
+    """The update email for one invoice at its current stage, built only from the records."""
+    line, _, ev = E.line_for(b, P); v = P.vendor_by_id[b["entity"]]
+    core = f"Hello {v['companyName']} team,\n\n{A.EVENTS[event]}.\n{line}\n\nKind regards,\nAccounts Payable"
+    return core, ev, {"to": v["remittanceEmail"], "subject": f"{A.EVENTS[event]}: {b['tranId']}"}
+
+
+def why_stage(b):
+    """Plain-language reasons for the stage shown, each one tied to a record. Vendor-safe: no approver names, amounts or bank details."""
+    state, rec, _ = E.bill_state(b, P); R = [{"ok": True, "label": "We have your invoice", "detail": f"Dated {E.fdate(b['tranDate'])}, due {E.fdate(b['dueDate'])}."}]
+    add = lambda ok, label, detail: R.append({"ok": ok, "label": label, "detail": detail})
+    if state == "pending":
+        add(False, "It has not been approved yet", "It is waiting for internal approval at Orchestra" + (" and for its purchase order." if b["status"] == "Pending PO" else "."))
+        add(False, "There is no payment date yet", "A date appears only once the invoice is placed in a scheduled payment run. We never guess one.")
+    elif state == "approved_no_run":
+        add(True, "It is approved", "Approval is recorded on the invoice.")
+        add(False, "It is not in a payment run yet", f"Approved invoices are normally paid within {E.WINDOW}. A date appears once it is scheduled.")
+    elif state == "scheduled":
+        add(True, "It is approved", "Approval is recorded on the invoice.")
+        add(True, "It is in a payment run", f"The run is dated {E.fdate(rec['run_date'])} and is marked Scheduled.")
+    elif state == "released":
+        add(True, "It is approved", "Approval is recorded on the invoice.")
+        add(True, "The payment has been sent", f"Released on {E.fdate(rec['custbody_released_date'] or rec['tranDate'])} by {rec['paymentMethod']}, reference {rec['referenceNumber']}.")
+        add(False, "It has not settled yet", "The funds have left our bank. It shows as Paid once the payment settles.")
+    elif state == "paid":
+        add(True, "It is approved", "Approval is recorded on the invoice.")
+        add(True, "The payment has settled", f"Paid on {E.fdate(rec['tranDate'])} by {rec['paymentMethod']}, reference {rec['referenceNumber']}.")
+    else:
+        add(False, "A person is checking this one", "The payment records need a closer look before we can tell you more. Accounts Payable will follow up.")
+    return R
+
+
+def vendor_invoice(body, who=None):
+    vid = vendor_id(body, who); b = P.bill_by_id.get(str(body.get("id")))
+    if not vid or not b or b["entity"] != vid: return {"ok": False, "message": "That invoice is not on your account."}
+    s = A.stage_of(b, P); out = {"ok": True, "id": b["internalId"], "invoice": b["tranId"], "why": why_stage(b), "email": None, "staff": bool(who and who["role"] == "ap" and AUTH_ON) or not AUTH_ON}
+    if s is not None:
+        core, ev, meta = notice_core(b, A.KEYS[s])
+        if not E.validate({"output_type": "draft_reply", "text": core, "_evidence": [ev]}, P):
+            out["email"] = {**meta, "text": core, "event": A.KEYS[s], "queued": next((x["at"] for x in APPROVED_REPLIES if x.get("bill") == b["internalId"] and x.get("event") == A.KEYS[s]), None)}
+    return out
+
+
+def vendor_notice_ai(body, who):
+    """Staff only: Gemini's wording of the update email. Used only if no fact differs from the record-built version."""
+    b = P.bill_by_id.get(str(body.get("id"))); s = A.stage_of(b, P) if b else None
+    if not who or who["role"] != "ap" or s is None: return {"ok": False, "error": "Not available."}
+    if not AI.available: return {"ok": False, "error": "The AI is switched off on this server."}
+    core, _, _ = notice_core(b, A.KEYS[s]); out = AI.polish(core)
+    return {"ok": bool(out), "text": out, "model": AI.model_used, "error": None if out else (AI.last_error or "Gemini changed a fact, so its version was rejected.")}
+
+
+def vendor_notice_approve(body, who):
+    """Staff only: approve the update email for one invoice. An edited text is fact-checked against that invoice's records first."""
+    b = P.bill_by_id.get(str(body.get("id"))); s = A.stage_of(b, P) if b else None
+    if not who or who["role"] != "ap" or s is None: return {"ok": False, "problems": ["Only Accounts Payable can approve this."]}
+    core, ev, meta = notice_core(b, A.KEYS[s]); text = (body.get("text") or core).strip()[:6000]
+    probs = E.validate({"output_type": "draft_reply", "text": text, "_evidence": [ev]}, P)
+    if probs: return {"ok": False, "problems": [str(p) for p in probs]}
+    d = {"ticket_id": None, "bill": b["internalId"], "event": A.KEYS[s], **meta, "text": text, "source": body.get("source") if body.get("source") in ("gemini", "standard", "edited") else "standard",
+         "by": who.get("name") or "Reviewer", "at": dt.datetime.now().isoformat(timespec="minutes").replace("T", " "), "status": "Approved, ready to send"}
+    APPROVED_REPLIES[:] = [x for x in APPROVED_REPLIES if not (x.get("bill") == d["bill"] and x.get("event") == d["event"])] + [d]
+    os.makedirs(A.STATE_DIR, exist_ok=True); open(SENT_FILE, "a").write(json.dumps(d) + "\n")
+    return {"ok": True, "at": d["at"]}
 
 
 def vendor_prefs(body, who=None):
@@ -609,6 +675,9 @@ class H(BaseHTTPRequestHandler):
             if self.path == "/api/vendor/login": return self.send(200, vendor_login(body))
             if self.path == "/api/vendor/invoices": return self.send(200, vendor_invoices(body, w))
             if self.path == "/api/vendor/prefs": return self.send(200, vendor_prefs(body, w))
+            if self.path == "/api/vendor/invoice": return self.send(200, vendor_invoice(body, w))
+            if self.path == "/api/vendor/notice_ai": return self.send(200, vendor_notice_ai(body, w))
+            if self.path == "/api/vendor/notice_approve": return self.send(200, vendor_notice_approve(body, w))
             if self.path == "/api/help": return self.send(200, A.help_answer(body.get("q"), P, AI, only_approver=w["email"] if w and w["role"] == "employee" else None))
             if self.path == "/api/portal": return self.send(200, portal(body))
             if self.path == "/api/ai_assist":
