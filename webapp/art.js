@@ -25,6 +25,6 @@ function tracker(steps,step){const st=el('div',{class:'steps'},...steps.map(s=>e
 
 // Opening animation: the word Tempo keeps time, then the page appears. Once per browser session; any tap skips it.
 function splash(){let seen=false;try{seen=sessionStorage.getItem('splash')==='1';sessionStorage.setItem('splash','1')}catch(e){}
- if(seen||matchMedia('(prefers-reduced-motion:reduce)').matches)return;
+ if(seen||matchMedia('(prefers-reduced-motion:reduce)').matches)return false;
  const s=el('div',{class:'splash','aria-hidden':'true'},el('div',{},el('div',{class:'sw-word'},...'Tempo'.split('').map((c,i)=>el('span',{style:`animation-delay:${.08*i}s`},c))),el('div',{class:'sw-beat'},...[0,1,2,3].map(i=>el('i',{style:`animation-delay:${.5+.16*i}s`}))),el('div',{class:'sw-by'},'by Orchestra')));
- const done=()=>{s.classList.add('out');setTimeout(()=>s.remove(),450)};s.onclick=done;document.body.append(s);setTimeout(done,1900)}
+ const done=()=>{s.classList.add('out');setTimeout(()=>s.remove(),450)};s.onclick=done;document.body.append(s);setTimeout(done,1900);return true}

@@ -307,10 +307,46 @@ def login(body, ip):
     return 200, {"ok": True, "role": who["role"], "go": "/vendor" if who["role"] == "vendor" else "/team"}, make_session(who)
 
 
+# Approvals made in Tempo. Tempo never edits Orchestra's records (case rule), so an approval here is a signed, timestamped request
+# that Accounts Payable posts in the finance system. It is stored in Tempo's own file, not in the data pack.
+APPR_FILE = os.path.join(A.STATE_DIR, "approvals.jsonl")
+APPROVED = {}
+if os.path.exists(APPR_FILE):
+    for l in open(APPR_FILE):
+        d = json.loads(l)
+        if d.get("undo"): APPROVED.pop(d["bill"], None)
+        else: APPROVED[d["bill"]] = d
+
+
+def my_group(who):
+    return next((x for x in memo("digests", lambda: A.approver_digests(P)) if x["email"].lower() == who["email"]), None)
+
+
 def my_work(who):
-    g = next((x for x in memo("digests", lambda: A.approver_digests(P)) if x["email"].lower() == who["email"]), None)
-    return {"name": who["name"], "title": who["title"], "count": g["count"] if g else 0, "past_due": g["past_due"] if g else 0, "amount": g["amount"] if g else 0, "oldest": g["oldest"] if g else 0,
-            "bills": g["bills"] if g else [], "reminder": g["text"] if g else None}
+    g = my_group(who)
+    bills = [{**b, "approved": (APPROVED.get(b["bill"]) or {}).get("at")} for b in (g["bills"] if g else [])]
+    left = [b for b in bills if not b["approved"]]
+    return {"name": who["name"], "title": who["title"], "total": len(bills), "count": len(left), "done": len(bills) - len(left), "past_due": sum(1 for b in left if b["past_due"]),
+            "amount": round(sum(b["amount"] for b in left)), "oldest": max([b["age"] for b in left] or [0]), "bills": bills}
+
+
+def my_approve(body, who):
+    """An approver signs off (or takes back) invoices that are waiting on THEM. Anything else in the request is ignored."""
+    g = my_group(who); mine = {b["bill"] for b in (g["bills"] if g else [])}
+    want = [x for x in (body.get("bills") or []) if x in mine][:200]
+    undo = bool(body.get("undo")); os.makedirs(A.STATE_DIR, exist_ok=True)
+    with open(APPR_FILE, "a") as f:
+        for bill in want:
+            d = {"bill": bill, "by": who["email"], "name": who["name"], "at": dt.datetime.now().isoformat(timespec="seconds"), "undo": undo}
+            if undo: APPROVED.pop(bill, None)
+            else: APPROVED[bill] = d
+            f.write(json.dumps(d) + "\n")
+    return {"ok": True, "changed": len(want), **my_work(who)}
+
+
+def approved_queue():
+    rows = {r["bill"]: r for r in A.pending_rows(P)}
+    return {"items": sorted(({"bill": k, "vendor": rows[k]["vendor"], "amount": rows[k]["amount"], "by": v["name"], "at": v["at"][:16].replace("T", " ")} for k, v in APPROVED.items() if k in rows), key=lambda x: x["at"], reverse=True)}
 
 
 def vendor_login(body):
@@ -357,8 +393,8 @@ def automations():
 
 VENDOR_OK = re.compile(r"^/($|vendor$|favicon\.ico$|art\.js$|app\.css$|theme\.css$|brand/|fonts/|api/vendor/)")
 PUBLIC = re.compile(r"^/($|login$|favicon\.ico$|art\.js$|app\.css$|theme\.css$|brand/|fonts/|api/login$|api/logout$|api/me$)")
-EMPLOYEE_OK = re.compile(r"^/(team$|api/my$|api/help$|api/status$)")
-PAGES = {"/": "landing.html", "/team": "index.html", "/vendor": "vendor.html", "/login": "login.html"}
+EMPLOYEE_OK = re.compile(r"^/(team$|api/my$|api/my/approve$|api/help$|api/status$)")
+PAGES = {"/": "landing.html", "/team": "index.html", "/vendor": "vendor.html", "/login": "landing.html"}
 TYPES = {".js": "text/javascript", ".css": "text/css", ".png": "image/png", ".svg": "image/svg+xml", ".woff2": "font/woff2", ".html": "text/html; charset=utf-8"}
 LOCAL = {"role": "ap", "id": "0", "email": "", "name": "Local demo", "title": "No sign-in configured"}
 
@@ -407,7 +443,7 @@ class H(BaseHTTPRequestHandler):
             w = self.who()
             if PUBLIC.match(p) or (w and (w["role"] == "ap" or (w["role"] == "vendor" and VENDOR_OK.match(p)) or (w["role"] == "employee" and EMPLOYEE_OK.match(p)))): return False
             if p.startswith("/api/"): self.send(401 if not w else 403, {"error": "Sign in first." if not w else "Your account cannot see this."})
-            else: self.redirect("/login" if not w else ("/vendor" if w["role"] == "vendor" else "/team"))
+            else: self.redirect("/" if not w else ("/vendor" if w["role"] == "vendor" else "/team"))
             return True
         team, vend = os.environ.get("APP_PASSWORD"), os.environ.get("VENDOR_PASSWORD")
         if not team: return False
@@ -425,8 +461,7 @@ class H(BaseHTTPRequestHandler):
         w = self.who()
         if p == "/api/me": return self.send(200, {"auth": AUTH_ON, **({k: w[k] for k in ("role", "name", "email", "title")} if w else {"role": None})})
         if p == "/api/my": return self.send(200, my_work(w))
-        if p == "/login" and AUTH_ON and w: return self.redirect("/vendor" if w["role"] == "vendor" else "/team")
-        if p == "/login" and not AUTH_ON: return self.redirect("/team")
+        if p == "/api/approved": return self.send(200, approved_queue())
         if p == "/api/logout": return self.redirect("/", self.cookie("", 0))
         if p in PAGES: return self.send(200, open(os.path.join(ROOT, "webapp", PAGES[p]), "rb").read(), "text/html; charset=utf-8")
         if p in ("/app.css", "/art.js") or p.startswith("/fonts/") or p.startswith("/brand/"):
@@ -463,6 +498,7 @@ class H(BaseHTTPRequestHandler):
                 if sess:
                     b = json.dumps(out).encode(); self.send_response(200); self.send_header("Content-Type", "application/json"); self.send_header("Content-Length", str(len(b))); self.send_header("Set-Cookie", self.cookie(sess, SESSION_HOURS * 3600)); self.send_header("Cache-Control", "no-store"); self.end_headers(); self.wfile.write(b); return
                 return self.send(code, out)
+            if self.path == "/api/my/approve": return self.send(200, my_approve(body, w))
             if self.path == "/api/vendor/login": return self.send(200, vendor_login(body))
             if self.path == "/api/vendor/invoices": return self.send(200, vendor_invoices(body, w))
             if self.path == "/api/vendor/prefs": return self.send(200, vendor_prefs(body, w))
