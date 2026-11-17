@@ -37,7 +37,7 @@ def match(tid):
 def ticket_row(t):
     o = BY[t["id"]]
     return {"id": t["id"], "subject": t["subject"], "from": t["via"]["source"]["from"]["address"], "type": o["output_type"], "lane": LANE[o["output_type"]],
-            "priority": o["priority"], "flags": o["flags"], "tag": o["reason_tag"], "rule": o["_rule"], "decision": (DECISIONS.get(t["id"]) or {}).get("decision")}
+            "bucket": bucket(o), "priority": o["priority"], "flags": o["flags"], "tag": o["reason_tag"], "rule": o["_rule"], "decision": (DECISIONS.get(t["id"]) or {}).get("decision")}
 
 
 def evidence(o):
@@ -83,7 +83,7 @@ def live(body):
                        "runs": [{"run": r["run_id"], "date": r["run_date"], "status": r["run_status"]} for r in P.run_by_bill.get(b["internalId"], [])]})
     P2.bill_by_id = P.bill_by_id
     ck, tl = checks(t, o, audit[0]["validator"])
-    return {**E.public(o), "lane": LANE[o["output_type"]], "rule": o["_rule"], "evidence": ev, "validator": audit[0]["validator"], "verdict": verdict(o), "checks": ck, "timeline": tl, "steps": A.STAGES}
+    return {**E.public(o), "lane": LANE[o["output_type"]], "rule": o["_rule"], "evidence": ev, "validator": audit[0]["validator"], "verdict": verdict(o), "bucket": bucket(o), "checks": ck, "timeline": tl, "steps": A.STAGES}
 
 
 def radar():
@@ -103,11 +103,34 @@ WHY = {"status_paid": "The invoice is paid and the payment is in the records.", 
        "no_reply": "It came from a no-reply address.", "no_request": "There is no question to answer.", "unresolved": "We could not tell which account this is about."}
 
 
+BUCKET = {"pending_to_approver": "approver", "fraud": "fraud"}
+def bucket(o):
+    """How the inbox groups an email. Only real risk is called a flag; an invoice waiting on an approver is routine work, not a warning."""
+    if "fraud" in o["flags"]: return "fraud"
+    if o["output_type"] == "draft_reply": return "send"
+    if o["output_type"] == "no_draft": return "none"
+    return BUCKET.get(o["_rule"], "decide")
+
+
+def fact(o):
+    """One plain sentence with the record facts behind a 'needs a decision' email (internal view only)."""
+    for e in o["_evidence"]:
+        if "bill" not in e: continue
+        b = P.bill_by_id[e["bill"]]; state, rec, _ = E.bill_state(b, P)
+        if state == "paid": return f"Our records show invoice {b['tranId']} paid on {E.fdate(rec['tranDate'])} by {rec['paymentMethod']}."
+        if state == "returned": return f"The payment for invoice {b['tranId']} came back as returned."
+        if state == "conflict": return f"Invoice {b['tranId']} is marked Paid In Full, but there is no payment record to prove it."
+        if state == "pending": return f"Invoice {b['tranId']} is waiting on {E.approver_for(b, P)[0]} to approve it."
+    return ""
+
+
 def verdict(o):
-    r = o["_rule"]
+    r, f = o["_rule"], fact(o)
     if "fraud" in o["flags"]: return {"tone": "bad", "title": "Do not reply. Possible fraud.", "why": WHY["fraud"], "next": "Verify with the vendor by phone using the number on file."}
     if o["output_type"] == "draft_reply": return {"tone": "ok", "title": "Safe to send this reply", "why": WHY.get(r, ""), "next": "Read it, press Approve, then send it from the AP mailbox."}
-    if o["output_type"] == "internal_action_note": return {"tone": "warn", "title": "A person needs to handle this", "why": WHY.get(r, ""), "next": "Follow the note below. No reply goes to the sender yet."}
+    if r == "pending_to_approver": return {"tone": "info", "title": "Nothing wrong. It is waiting on an approver.", "why": (f + " " if f else "") + "There is no payment date to give until it is approved.", "next": "Send the note below to the approver."}
+    if r == "paid_not_received": return {"tone": "warn", "title": "Paid in our records, but the vendor says it has not arrived", "why": (f + " " if f else "") + "The sender says they did not receive it. Telling them \"it was paid\" again would not help, so a person traces the payment first.", "next": "Trace the payment with the bank, then reply."}
+    if o["output_type"] == "internal_action_note": return {"tone": "warn", "title": "Needs a decision from a person", "why": (f + " " if f and r in ("returned", "records_conflict") else "") + WHY.get(r, ""), "next": "Follow the note below. No reply goes to the sender yet."}
     return {"tone": "", "title": "No reply needed", "why": WHY.get(r, ""), "next": "Close the ticket."}
 
 
