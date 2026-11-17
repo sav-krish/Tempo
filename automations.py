@@ -146,21 +146,29 @@ stem = lambda w: re.sub(r"(ing|ed|es|s)$", "", w) if len(w) > 4 else w
 toks = lambda s: [stem(w) for w in re.findall(r"[a-z]+", s.lower()) if w not in STOP]
 
 
-def faq_match(q):
+def faq_match(q, aud=None):
     qt = set(toks(q)); best = []
     for f in FAQ:
+        if f.get("aud") != aud: continue
         keys, title = set(toks(f["keys"])), set(toks(f["q"]))
         best.append((2 * len(qt & keys) + len(qt & title), f))
     best.sort(key=lambda x: -x[0])
     return best
 
 
-def help_answer(q, P, ai=None, only_approver=None):
+def help_answer(q, P, ai=None, only_approver=None, vendor=None):
     q = (q or "").strip()[:500]
     if not q: return {"source": "none", "answer": "Ask a question or type an invoice number."}
     t = {"id": 0, "subject": "", "comments": [], "custom_fields": []}
     cands = E.invoice_candidates(t, q, P)
     bills = {b["internalId"]: b for c in cands for b in (P.by_full.get(c, []) or (P.by_tail.get(c, []) if c.isdigit() and len(c) >= 4 else []))}
+    if vendor:             # a vendor may only look up their own invoices, and gets the vendor-safe wording
+        mine = {k: b for k, b in bills.items() if b["entity"] == vendor}
+        if bills and not mine: return {"source": "none", "answer": "I can only show invoices on your own account. Check the number, or contact Accounts Payable."}
+        if 0 < len(mine) <= 4:
+            return {"source": "records", "answer": "Here is what our records say.", "steps_labels": STAGES,
+                    "invoices": [{"invoice": b["tranId"], "vendor": b["entityName"], "step": stage_of(b, P), "line": E.line_for(b, P)[0] or "A person at Accounts Payable is looking at this invoice."} for b in mine.values()]}
+        bills = {}
     if only_approver:      # an employee who is not in Finance may only look up invoices that are waiting on them
         mine = {k: b for k, b in bills.items() if stage_of(b, P) == 0 and E.approver_for(b, P)[1].lower() == only_approver}
         if bills and not mine: return {"source": "none", "answer": "I can only show you invoices that are waiting on your approval. Ask Accounts Payable about this one."}
@@ -172,17 +180,18 @@ def help_answer(q, P, ai=None, only_approver=None):
             extra = f" Waiting on {E.approver_for(b, P)[0]}." if s == 0 else ""
             lines.append({"invoice": b["tranId"], "vendor": b["entityName"], "step": s, "line": (line or "Needs a person: the payment records need checking.") + extra})
         return {"source": "records", "answer": "Here is what the records say.", "invoices": lines, "steps_labels": STAGES}
-    ranked = faq_match(q); top, f = ranked[0]
+    aud = "vendor" if vendor else None
+    ranked = faq_match(q, aud); top, f = ranked[0]
     if top < 3 and ai is not None and ai.available:
-        ids = [x["id"] for x in FAQ]
-        raw = ai._generate("Pick the ONE FAQ that answers the employee's question, or 'none'. Reply as JSON.\nFAQs:\n" + "\n".join(f"{x['id']}: {x['q']}" for x in FAQ) + "\n\nQUESTION: " + E.redact(q),
+        ids = [x["id"] for x in FAQ if x.get("aud") == aud]
+        raw = ai._generate("Pick the ONE FAQ that answers the employee's question, or 'none'. Reply as JSON.\nFAQs:\n" + "\n".join(f"{x['id']}: {x['q']}" for x in FAQ if x.get("aud") == aud) + "\n\nQUESTION: " + E.redact(q),
                            {"type": "OBJECT", "properties": {"id": {"type": "STRING", "enum": ids + ["none"]}}, "required": ["id"]}, 30)
         try:
             pick = json.loads(raw)["id"]
             if pick in ids: f, top = next(x for x in FAQ if x["id"] == pick), 3
         except Exception: pass
     if top < 3:
-        return {"source": "none", "answer": "I don't have an answer for that, and I won't guess. Ask the AP lead. These are the topics I can help with:", "related": [x[1]["q"] for x in ranked[:4]]}
+        return {"source": "none", "answer": "I don't have an answer for that, and I won't guess. " + ("Contact Accounts Payable." if vendor else "Ask the AP lead.") + " These are the topics I can help with:", "related": [x[1]["q"] for x in ranked[:4]]}
     return {"source": "faq", "title": f["q"], "steps": f["steps"], "related": [x[1]["q"] for x in ranked[1:4] if x[0] >= 2]}
 
 

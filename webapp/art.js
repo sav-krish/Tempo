@@ -21,10 +21,59 @@ function svg(s){const d=document.createElement('div');d.innerHTML=s;return d.fir
 function el(t,a,...k){const e=document.createElement(t);for(const[n,v]of Object.entries(a||{})){if(n==='class')e.className=v;else if(n.startsWith('on'))e.addEventListener(n.slice(2),v);else if(v===true)e.setAttribute(n,'');else if(v!==false&&v!=null)e.setAttribute(n,v)}for(const c of k.flat())if(c!=null&&c!==false)e.append(c.nodeType?c:document.createTextNode(c));return e}
 const api=(u,b)=>fetch(u,b?{method:'POST',body:JSON.stringify(b)}:{}).then(r=>r.json());
 const art=k=>el('div',{class:'art'},svg(ART[k])), ico=k=>el('div',{class:'ico'},svg(IC[k]));
-function tracker(steps,step){const st=el('div',{class:'steps'},...steps.map(s=>el('div',{},el('i'),s)));if(step!=null)[...st.children].forEach((c,i)=>i<=step&&setTimeout(()=>c.classList.add('done'),120+i*200));return st}
+function tracker(steps,step){const st=el('div',{class:'steps'},...steps.map(s=>el('div',{},el('i'),s)));if(step!=null)[...st.children].forEach((c,i)=>i<=step&&setTimeout(()=>c.classList.add('done'),60+i*90));return st}
 
-// Opening animation: the word Tempo keeps time, then the page appears. Once per browser session; any tap skips it.
+// Opening animation, once per browser session; any tap skips it.
+// The Orchestra mark appears, the view pushes in through it, six blocks tumble out toward the edges, and the word Tempo lands in the middle.
 function splash(){let seen=false;try{seen=sessionStorage.getItem('splash')==='1';sessionStorage.setItem('splash','1')}catch(e){}
  if(seen||matchMedia('(prefers-reduced-motion:reduce)').matches)return false;
- const s=el('div',{class:'splash','aria-hidden':'true'},el('div',{},el('div',{class:'sw-word'},...'Tempo'.split('').map((c,i)=>el('span',{style:`animation-delay:${.08*i}s`},c))),el('div',{class:'sw-beat'},...[0,1,2,3].map(i=>el('i',{style:`animation-delay:${.5+.16*i}s`}))),el('div',{class:'sw-by'},'by Orchestra')));
- const done=()=>{s.classList.add('out');setTimeout(()=>s.remove(),450)};s.onclick=done;document.body.append(s);setTimeout(done,1900);return true}
+ const P=[[-34,-27,160,-200],[33,-30,-190,150],[-43,5,210,170],[43,3,-150,-210],[-30,31,-170,190],[31,32,180,-160]];
+ const cube=([x,y,rx,ry],i)=>el('div',{class:'cube',style:`--x:${x}vw;--y:${y}vh;--rx:${rx}deg;--ry:${ry}deg;animation-delay:${.62+.035*i}s`},...[0,1,2,3,4,5].map(()=>el('i')));
+ const s=el('div',{class:'splash','aria-hidden':'true'},el('div',{class:'sp-logo'}),el('div',{class:'sp-stage'},...P.map(cube)),
+  el('div',{class:'sp-mid'},el('div',{class:'sw-word'},...'Tempo'.split('').map((c,i)=>el('span',{style:`animation-delay:${1.25+.07*i}s`},c))),el('div',{class:'sw-beat'},...[0,1,2,3].map(i=>el('i',{style:`animation-delay:${1.7+.12*i}s`}))),el('div',{class:'sw-by'},'by Orchestra')));
+ const done=()=>{if(s.classList.contains('out'))return;s.classList.add('out');setTimeout(()=>s.remove(),500)};s.onclick=done;document.body.append(s);setTimeout(done,2650);return true}
+const SPLASH_MS=2700;
+
+// ---- Welcome tour: a few slides with pictures. Shown once per account, and any time someone asks Harmony for it.
+const TOURS={
+ vendor:n=>[['track','Welcome'+(n?', '+n:'')+'!','Vendors used to email Orchestra to ask “where’s my payment?” and wait for someone to reply. Tempo fixes that: you can see the answer yourself, any time.'],
+  ['records','Every invoice, one page','Each invoice shows its stage, from Received to Paid, with the invoice date, the due date and the payment date once one exists.'],
+  ['person','See why it says that','Open any invoice to see the reasons behind its status and the email we send at that stage. Every line comes from our payment records.'],
+  ['bell','Hear from us first','Turn on email updates for the stages you care about and you never need to ask. Messages we send you also appear here, under Messages.'],
+  ['mail','Ask Harmony','Harmony, the helper at the bottom right, answers questions and looks up your invoices. Ask it for “the tour” to see this again.']],
+ employee:n=>[['mail','Welcome'+(n?', '+n:'')+'!','Invoices sit waiting for approval, so nobody can give the vendor a date, so the vendor emails. Tempo fixes that by showing you exactly what is waiting on you.'],
+  ['person','Approve in one click','My approvals lists your invoices, most urgent first. Approve one, or tick several. The vendor and Accounts Payable see it as Approved straight away.'],
+  ['track','Open any invoice','See where it stands, its details, and any emails the vendor has already sent about it.'],
+  ['records','Read the emails that involve you','My emails shows each email with a clear verdict, the reply being sent, and the proof behind it.'],
+  ['bell','Ask Harmony','Harmony, at the bottom right, explains any step and looks up invoices waiting on you. Ask it for “the tour” to see this again.']],
+ ap:n=>[['mail','Welcome'+(n?', '+n:'')+'!','“Where’s my payment?” emails pile up because invoices are stuck waiting for approval. Tempo answers the emails with proof and clears the approvals behind them.'],
+  ['records','An inbox that is already worked out','Every email has a verdict, a reply written by Gemini from the payment records, and a checklist showing why. Nothing in a reply can differ from the records.'],
+  ['person','You approve, then you send','Edit if you like, then press Approve and send. The vendor gets it in Tempo, and by email when email is connected. Tempo never sends on its own.'],
+  ['track','Fix the cause','Approvals shows who is holding which invoices. Approvers sign in, see their own list, and approve there.'],
+  ['bell','Fewer emails next month','Automations builds daily reminders for approvers and stage updates for vendors, so fewer people need to ask.'],
+  ['team','Ask Harmony','Harmony, at the bottom right, answers how-to questions and looks up any invoice. Ask it for “the tour” to see this again.']]};
+function tour(role,name,key,force){let seen=false;try{seen=localStorage.getItem(key)==='1'}catch(e){}if(seen&&!force)return;const S=(TOURS[role]||TOURS.vendor)((name||'').split(' ')[0]);let i=0;
+ const ov=el('div',{class:'ov',role:'dialog','aria-modal':'true','aria-label':'Welcome tour'}),close=()=>{ov.remove();try{localStorage.setItem(key,'1')}catch(e){}};
+ const draw=()=>{const[a,t,d]=S[i];ov.replaceChildren(el('div',{class:'card'},art(a),el('div',{class:'muted',style:'font-size:12px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;margin-bottom:6px'},i?`Step ${i} of ${S.length-1}`:'What Tempo is for'),el('h3',{style:'font-size:22px'},t),el('p',{class:'muted',style:'font-size:15px;min-height:92px'},d),el('div',{class:'dots'},...S.map((_,j)=>el('i',{class:j===i?'on':''}))),el('div',{class:'row',style:'justify-content:center'},i?el('button',{class:'btn sec',onclick:()=>{i--;draw()}},'Back'):el('button',{class:'btn sec',onclick:close},'Skip'),el('button',{class:'btn',onclick:()=>{if(++i<S.length)draw();else close()}},i<S.length-1?(i?'Next':'Show me around'):'Get started'))))};
+ draw();document.body.append(ov)}
+
+// ---- Harmony: the helper at the bottom right, on every signed-in page.
+function harmony(o){let started=false;
+ const log=el('div',{class:'chat'}),chips=el('div',{class:'chips',style:'margin-top:14px'}),inp=el('input',{placeholder:'Ask Harmony, or type an invoice number','aria-label':'Your question'});
+ const drawer=el('aside',{class:'drawer',role:'dialog','aria-label':'Harmony, the Tempo helper','aria-hidden':'true'},el('div',{class:'hd'},el('h3',{},'Harmony'),el('button',{class:'x','aria-label':'Close Harmony',onclick:()=>close()},'×')),el('div',{class:'bd'},log,chips),el('div',{class:'ft'},inp,el('button',{class:'btn sm',onclick:()=>ask()},'Ask')));
+ const scrim=el('div',{class:'scrim',style:'background:transparent',onclick:()=>close()}),fab=el('button',{class:'fab','aria-haspopup':'dialog','aria-label':'Ask Harmony',title:'Ask Harmony',onclick:()=>drawer.classList.contains('on')?close():open()},svg(IC.robot));
+ const say=(c,...k)=>{const m=el('div',{class:'msg '+c},...k);log.append(m);m.scrollIntoView({block:'nearest',behavior:'smooth'});return m};
+ const chip=(t,f)=>el('button',{class:'btn sm sec',onclick:f||(()=>ask(t))},t);
+ function open(q){drawer.classList.add('on');scrim.classList.add('on');drawer.setAttribute('aria-hidden','false');
+  if(!started){started=true;say('bot',o.hello);chips.append(...o.chips.map(t=>chip(t)),chip('Replay the tour',()=>ask('Show me the tour again')))}
+  if(q)ask(q);else setTimeout(()=>inp.focus(),350)}
+ function close(){drawer.classList.remove('on');scrim.classList.remove('on');drawer.setAttribute('aria-hidden','true')}
+ async function ask(q){q=(q||inp.value).trim();if(!q)return;inp.value='';say('me',q);
+  if(/\b(tour|demo|walk ?-?through|show me around|replay|onboarding|get started|introduction|intro)\b/i.test(q)){say('bot','Starting the tour now.');setTimeout(()=>{close();o.tour()},700);return}
+  const wait=say('bot','…');let r;try{r=await api(o.api,{q,...(o.extra?o.extra():{})})}catch(e){r={source:'none',answer:'I could not reach the server. Try again in a moment.'}}wait.remove();
+  const rel=r.related&&r.related.length?el('div',{class:'chips',style:'margin-top:10px'},...r.related.map(x=>el('button',{class:'btn sm sec',style:'background:var(--card)',onclick:()=>ask(x)},x))):null;
+  if(r.source==='faq')say('bot',el('b',{},r.title),el('ol',{},...r.steps.map(s=>el('li',{},s))),rel);
+  else if(r.source==='records')say('bot',el('b',{},r.answer),...r.invoices.map(i=>el('div',{style:'margin-top:10px'},el('div',{class:'muted'},i.vendor),i.step!=null?tracker(r.steps_labels,i.step):null,el('div',{},i.line))));
+  else say('bot',r.answer||'I do not have an answer for that.',rel)}
+ inp.addEventListener('keydown',e=>e.key==='Enter'&&ask());document.addEventListener('keydown',e=>e.key==='Escape'&&close());
+ document.body.append(fab,scrim,drawer);return{open,close,ask}}

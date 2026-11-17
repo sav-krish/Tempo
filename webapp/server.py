@@ -241,7 +241,7 @@ def ai_assist(body):
     extra = [{"flag": k, "quote": q[k]} for k in E.RISK_FLAGS if sig.get(k) and not rules.get(k) and k in q]
     seen = [{"flag": k, "quote": q.get(k)} for k in E.RISK_FLAGS if sig.get(k) and rules.get(k)]
     return {"available": True, "ok": True, "model": r["model"], "summary": r["summary"], "extra": extra, "confirmed": seen, "agree": not extra,
-            "reply": r["reply"], "problems": r["problems"], "is_reply": o["output_type"] == "draft_reply"}
+            "reply": r["reply"], "problems": r["problems"], "is_reply": o["output_type"] == "draft_reply", "same": bool(r["reply"]) and r["reply"].strip() == (o["text"] or "").strip()}
 
 
 def ai_test():
@@ -251,10 +251,53 @@ def ai_test():
     return {"ok": bool(out), "model": AI.model_used, "seconds": round(time.time() - t, 1), "error": None if out else AI.last_error, "calls": AI.calls, "cache_hits": AI.cache_hits}
 
 
-# Replies a person approved. They wait here for a person (or, later, an approved mail connection) to send. Tempo never sends.
+# The outbox. A person approves a message, then a person presses Send. Tempo never sends anything by itself.
+# Sending always delivers the message inside Tempo (the vendor sees it under Messages). It also goes out by email when mail settings are present:
+#   SMTP_HOST, SMTP_PORT (587), SMTP_USER, SMTP_PASS, MAIL_FROM, and optionally MAIL_TEST_TO (send every email to this one address instead; use it for demos,
+#   because the sample data only has made-up ".example" addresses that cannot receive mail).
+import smtplib, ssl, uuid
+from email.message import EmailMessage
 SENT_FILE = os.path.join(A.STATE_DIR, "approved_replies.jsonl")
 APPROVED_REPLIES = []
-if os.path.exists(SENT_FILE): APPROVED_REPLIES = [json.loads(l) for l in open(SENT_FILE)]
+if os.path.exists(SENT_FILE): APPROVED_REPLIES = [json.loads(l) for l in open(SENT_FILE) if l.strip()]
+for _e in APPROVED_REPLIES: _e.setdefault("id", uuid.uuid4().hex[:12])
+MAIL_ON = bool(os.environ.get("SMTP_HOST") and os.environ.get("MAIL_FROM"))
+
+
+def save_outbox():
+    os.makedirs(A.STATE_DIR, exist_ok=True)
+    open(SENT_FILE, "w").write("".join(json.dumps(x) + "\n" for x in APPROVED_REPLIES))
+
+
+def email_out(to, subject, text):
+    """Returns a short plain sentence about what happened to the email part. Never raises."""
+    test_to = os.environ.get("MAIL_TEST_TO")
+    if not MAIL_ON: return "Email is not connected, so it was delivered inside Tempo only."
+    if to.lower().endswith(".example") and not test_to: return "This is a sample address that cannot receive email, so it was delivered inside Tempo only."
+    try:
+        m = EmailMessage(); m["From"] = os.environ["MAIL_FROM"]; m["To"] = test_to or to; m["Subject"] = subject
+        m.set_content((f"[Demo: this would go to {to}]\n\n" if test_to else "") + text)
+        with smtplib.SMTP(os.environ["SMTP_HOST"], int(os.environ.get("SMTP_PORT", "587")), timeout=20) as srv:
+            srv.starttls(context=ssl.create_default_context())
+            if os.environ.get("SMTP_USER"): srv.login(os.environ["SMTP_USER"], os.environ.get("SMTP_PASS", ""))
+            srv.send_message(m)
+        return f"Emailed to {test_to or to}."
+    except Exception as e:
+        return f"The email could not be sent ({type(e).__name__}); it was delivered inside Tempo only."
+
+
+def send_message(mid, who):
+    """A person presses Send on an approved message. Only Finance can."""
+    d = next((x for x in APPROVED_REPLIES if x["id"] == mid), None)
+    if not d or not who or who["role"] != "ap": return {"ok": False, "message": "That message cannot be sent."}
+    if d.get("sent_at"): return {"ok": True, "already": True, **d}
+    d.update({"status": "Sent", "sent_at": dt.datetime.now().isoformat(timespec="minutes").replace("T", " "), "sent_by": who.get("name") or "Reviewer", "delivery": email_out(d["to"], d["subject"], d["text"])})
+    save_outbox()
+    return {"ok": True, **d}
+
+
+def vendor_messages(vid):
+    return [{"subject": x["subject"], "text": x["text"], "at": x["sent_at"]} for x in reversed(APPROVED_REPLIES) if x.get("vendor") == vid and x.get("sent_at")][:30]
 
 
 def approve_reply(tid, text, source, who):
@@ -263,10 +306,11 @@ def approve_reply(tid, text, source, who):
     if o["output_type"] != "draft_reply" or not text: return None, []
     probs = E.validate({**o, "text": text}, P) if text != o["text"] else []
     if probs: return None, probs
-    d = {"ticket_id": tid, "to": o["recipient"], "subject": "Re: " + TK[tid]["subject"], "text": text, "source": source if source in ("gemini", "standard", "edited") else "standard",
+    c = E.build_ctx(TK[tid], P); vend = c.vendor_from_sender or next((P.bill_by_id[e["bill"]]["entity"] for e in o["_evidence"] if "bill" in e), None)
+    d = {"id": uuid.uuid4().hex[:12], "ticket_id": tid, "vendor": vend if not c.emp else None, "to": o["recipient"], "subject": "Re: " + TK[tid]["subject"], "text": text, "source": source if source in ("gemini", "standard", "edited") else "standard",
          "by": (who or {}).get("name") or "Reviewer", "at": dt.datetime.now().isoformat(timespec="minutes").replace("T", " "), "status": "Approved, ready to send"}
-    APPROVED_REPLIES[:] = [x for x in APPROVED_REPLIES if x.get("ticket_id") != tid] + [d]
-    os.makedirs(A.STATE_DIR, exist_ok=True); open(SENT_FILE, "a").write(json.dumps(d) + "\n")
+    APPROVED_REPLIES[:] = [x for x in APPROVED_REPLIES if x.get("ticket_id") != tid or x.get("sent_at")] + [d]
+    save_outbox()
     return d, []
 
 
@@ -476,7 +520,7 @@ def vendor_invoices(body, who=None):
                      "key_label": kd[0] if kd else None, "key_date": kd[1] if kd else None, "line": line or "A person at Accounts Payable is looking at this invoice and will follow up."})
     rows.sort(key=lambda r: (r["step"] if r["step"] is not None else -1, r["sort"]))
     return {"ok": True, "vendor": P.vendor_by_id[vid]["companyName"], "steps": A.STAGES, "keys": A.KEYS, "invoices": rows, "counts": counts, "total": len(rows),
-            "as_of": E.fdate(E.SNAPSHOT.isoformat()), "prefs": A.load_prefs().get(vid, []), "events": A.EVENTS, "staff": bool(who and who["role"] == "ap" and AUTH_ON)}
+            "as_of": E.fdate(E.SNAPSHOT.isoformat()), "messages": vendor_messages(vid), "prefs": A.load_prefs().get(vid, []), "events": A.EVENTS, "staff": bool(who and who["role"] == "ap" and AUTH_ON)}
 
 
 def notice_core(b, event):
@@ -518,7 +562,8 @@ def vendor_invoice(body, who=None):
     if s is not None:
         core, ev, meta = notice_core(b, A.KEYS[s])
         if not E.validate({"output_type": "draft_reply", "text": core, "_evidence": [ev]}, P):
-            out["email"] = {**meta, "text": core, "event": A.KEYS[s], "queued": next((x["at"] for x in APPROVED_REPLIES if x.get("bill") == b["internalId"] and x.get("event") == A.KEYS[s]), None)}
+            out["email"] = {**meta, "text": core, "event": A.KEYS[s], "queued": next((x["at"] for x in APPROVED_REPLIES if x.get("bill") == b["internalId"] and x.get("event") == A.KEYS[s]), None),
+                            "sent": next((x["sent_at"] for x in APPROVED_REPLIES if x.get("bill") == b["internalId"] and x.get("event") == A.KEYS[s] and x.get("sent_at")), None)}
     return out
 
 
@@ -528,7 +573,9 @@ def vendor_notice_ai(body, who):
     if not who or who["role"] != "ap" or s is None: return {"ok": False, "error": "Not available."}
     if not AI.available: return {"ok": False, "error": "The AI is switched off on this server."}
     core, _, _ = notice_core(b, A.KEYS[s]); out = AI.polish(core)
-    return {"ok": bool(out), "text": out, "model": AI.model_used, "error": None if out else (AI.last_error or "Gemini changed a fact, so its version was rejected.")}
+    probs = getattr(AI, "polish_problems", [])
+    why = None if out else ("Gemini changed a fact (" + "; ".join(probs) + "), so its version was thrown away." if probs else "Gemini did not answer just now (" + (AI.last_error or "no reason given") + ").")
+    return {"ok": bool(out), "text": out, "model": AI.model_used or "Gemini", "same": bool(out) and out.strip() == core.strip(), "error": why}
 
 
 def vendor_notice_approve(body, who):
@@ -538,11 +585,12 @@ def vendor_notice_approve(body, who):
     core, ev, meta = notice_core(b, A.KEYS[s]); text = (body.get("text") or core).strip()[:6000]
     probs = E.validate({"output_type": "draft_reply", "text": text, "_evidence": [ev]}, P)
     if probs: return {"ok": False, "problems": [str(p) for p in probs]}
-    d = {"ticket_id": None, "bill": b["internalId"], "event": A.KEYS[s], **meta, "text": text, "source": body.get("source") if body.get("source") in ("gemini", "standard", "edited") else "standard",
+    d = {"id": uuid.uuid4().hex[:12], "ticket_id": None, "vendor": b["entity"], "bill": b["internalId"], "event": A.KEYS[s], **meta, "text": text, "source": body.get("source") if body.get("source") in ("gemini", "standard", "edited") else "standard",
          "by": who.get("name") or "Reviewer", "at": dt.datetime.now().isoformat(timespec="minutes").replace("T", " "), "status": "Approved, ready to send"}
-    APPROVED_REPLIES[:] = [x for x in APPROVED_REPLIES if not (x.get("bill") == d["bill"] and x.get("event") == d["event"])] + [d]
-    os.makedirs(A.STATE_DIR, exist_ok=True); open(SENT_FILE, "a").write(json.dumps(d) + "\n")
-    return {"ok": True, "at": d["at"]}
+    APPROVED_REPLIES[:] = [x for x in APPROVED_REPLIES if not (x.get("bill") == d["bill"] and x.get("event") == d["event"] and not x.get("sent_at"))] + [d]
+    save_outbox()
+    if body.get("send"): return {**send_message(d["id"], who), "at": d["at"]}
+    return {"ok": True, "at": d["at"], "id": d["id"]}
 
 
 def vendor_prefs(body, who=None):
@@ -553,7 +601,7 @@ def vendor_prefs(body, who=None):
 
 def automations():
     d, demo = memo("digests", lambda: A.approver_digests(P)), memo("demo", lambda: A.demo_events(P))
-    return {"reminders": [{k: g[k] for k in ("approver", "email", "count", "past_due", "subject", "text")} for g in d], "demo": demo, "signups": sum(1 for v in A.load_prefs().values() if v), "site": A.SITE, "live": LIVE_OUTBOX[:20], "replies": list(reversed(APPROVED_REPLIES))[:40]}
+    return {"reminders": [{k: g[k] for k in ("approver", "email", "count", "past_due", "subject", "text")} for g in d], "demo": demo, "signups": sum(1 for v in A.load_prefs().values() if v), "site": A.SITE, "live": LIVE_OUTBOX[:20], "replies": list(reversed(APPROVED_REPLIES))[:40], "mail": MAIL_ON}
 
 
 VENDOR_OK = re.compile(r"^/($|vendor$|favicon\.ico$|art\.js$|app\.css$|theme\.css$|brand/|fonts/|api/vendor/)")
@@ -562,6 +610,17 @@ EMPLOYEE_OK = re.compile(r"^/(team$|api/my$|api/my/approve$|api/my/tickets$|api/
 PAGES = {"/": "landing.html", "/team": "index.html", "/vendor": "vendor.html", "/login": "landing.html"}
 TYPES = {".js": "text/javascript", ".css": "text/css", ".png": "image/png", ".svg": "image/svg+xml", ".woff2": "font/woff2", ".html": "text/html; charset=utf-8"}
 LOCAL = {"role": "ap", "id": "0", "email": "", "name": "Local demo", "title": "No sign-in configured"}
+
+
+# The browser keeps the stylesheet and script for a day. Their address carries a fingerprint of the file, so a new deploy is picked up at once.
+ASSET_V = hashlib.sha256(b"".join(open(os.path.join(ROOT, "webapp", f), "rb").read() for f in ("app.css", "art.js", "theme.css"))).hexdigest()[:10]
+_pages = {}
+def page(name):
+    if name not in _pages:
+        html = open(os.path.join(ROOT, "webapp", name), "rb").read()
+        for f in (b"/app.css", b"/art.js", b"/theme.css"): html = html.replace(b'"' + f + b'"', b'"' + f + b"?v=" + ASSET_V.encode() + b'"')
+        _pages[name] = html
+    return _pages[name]
 
 
 _memo = {}
@@ -634,14 +693,14 @@ class H(BaseHTTPRequestHandler):
         if p == "/api/my": return self.send(200, my_work(w))
         if p == "/api/approved": return self.send(200, approved_queue())
         if p == "/api/logout": return self.redirect("/", self.cookie("", 0))
-        if p in PAGES: return self.send(200, open(os.path.join(ROOT, "webapp", PAGES[p]), "rb").read(), "text/html; charset=utf-8")
+        if p in PAGES: return self.send(200, page(PAGES[p]), "text/html; charset=utf-8")
         if p in ("/app.css", "/art.js") or p.startswith("/fonts/") or p.startswith("/brand/"):
             f = os.path.join(ROOT, "webapp", *([os.path.basename(p)] if p in ("/app.css", "/art.js") else [p.split("/")[1], os.path.basename(p)]))
             if os.path.isfile(f):
                 data = open(f, "rb").read()
                 if p == "/app.css":      # only point the browser at brand font files that are really there (no failed downloads)
                     data = re.sub(rb',url\(/fonts/([\w-]+\.woff2)\) format\("woff2"\)', lambda m: m.group(0) if os.path.isfile(os.path.join(ROOT, "webapp", "fonts", m.group(1).decode())) else b"", data)
-                return self.send(200, data, TYPES.get(os.path.splitext(f)[1], "application/octet-stream"), cache=p.startswith(("/fonts/", "/brand/")))
+                return self.send(200, data, TYPES.get(os.path.splitext(f)[1], "application/octet-stream"), cache=p.startswith(("/fonts/", "/brand/")) or "v=" in self.path)
         if p == "/favicon.ico": return self.send(200, open(os.path.join(ROOT, "webapp", "brand", "logo.png"), "rb").read(), "image/png", cache=True)
         if p == "/api/automations": return self.send(200, automations())
         if p == "/api/tickets": return self.send(200, {"tickets": [ticket_row(t) for t in P.tickets], "stats": decisions_stats(), "has_key": bool(KEY),
@@ -656,7 +715,7 @@ class H(BaseHTTPRequestHandler):
             return self.send(200, d) if d else self.send(403, {"error": "That invoice is not waiting on you."})
         if p == "/api/status": return self.send(200, ai_status())
         if p == "/api/directory": return self.send(200, memo("directory", directory))
-        if p == "/theme.css": return self.send(200, open(os.path.join(ROOT, "webapp", "theme.css"), "rb").read(), "text/css")
+        if p == "/theme.css": return self.send(200, open(os.path.join(ROOT, "webapp", "theme.css"), "rb").read(), "text/css", cache="v=" in self.path)
         if p.startswith("/brand/"):
             f = os.path.join(ROOT, "webapp", "brand", os.path.basename(p))
             if os.path.isfile(f): return self.send(200, open(f, "rb").read(), "image/svg+xml" if f.endswith(".svg") else "image/png")
@@ -680,6 +739,10 @@ class H(BaseHTTPRequestHandler):
             if self.path == "/api/vendor/invoices": return self.send(200, vendor_invoices(body, w))
             if self.path == "/api/vendor/prefs": return self.send(200, vendor_prefs(body, w))
             if self.path == "/api/vendor/invoice": return self.send(200, vendor_invoice(body, w))
+            if self.path == "/api/send": return self.send(200, send_message(body.get("id"), w))
+            if self.path == "/api/vendor/help":
+                vid = vendor_id(body, w)
+                return self.send(200, A.help_answer(body.get("q"), P, AI, vendor=vid) if vid else {"source": "none", "answer": "Please sign in again."})
             if self.path == "/api/vendor/notice_ai": return self.send(200, vendor_notice_ai(body, w))
             if self.path == "/api/vendor/notice_approve": return self.send(200, vendor_notice_approve(body, w))
             if self.path == "/api/help": return self.send(200, A.help_answer(body.get("q"), P, AI, only_approver=w["email"] if w and w["role"] == "employee" else None))
@@ -700,7 +763,8 @@ class H(BaseHTTPRequestHandler):
                     if probs: return self.send(200, {"ok": False, "problems": [str(x) for x in probs]})
                 d = {"ticket_id": tid, "decision": dec, "by": (w or {}).get("email", ""), "edited_text": (body.get("edited_text") or "")[:5000] if dec == "edit" else None, "at": dt.datetime.now().isoformat(timespec="seconds"), "rule": BY[tid]["_rule"]}
                 DECISIONS[tid] = d; open(DEC_FILE, "a").write(json.dumps(d) + "\n")
-                return self.send(200, {"ok": True, "queued": bool(queued), "stats": decisions_stats()})
+                sent = send_message(queued["id"], w) if queued and body.get("send") else None
+                return self.send(200, {"ok": True, "queued": bool(queued), "sent": bool(sent and sent.get("ok")), "delivery": (sent or {}).get("delivery"), "stats": decisions_stats()})
         except Exception as e:
             return self.send(400, {"error": str(e)})
         self.send(404, {"error": "not found"})
