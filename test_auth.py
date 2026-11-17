@@ -38,19 +38,33 @@ check("Finance staff can preview any vendor", J(f.req("/api/vendor/invoices", {"
 
 e = Who(); check("an approver outside Finance signs in as an employee", e.login(emp)[0] == 200 and J(e.req("/api/me")[1])["role"] == "employee")
 mine = J(e.req("/api/my")[1])
-check("employee sees exactly their own pending invoices", mine["count"] == digs[0]["count"] and {b["bill"] for b in mine["bills"]} == {b["bill"] for b in digs[0]["bills"]})
-check("employee cannot load the inbox, other approvers, automations or test data", all(e.req(p)[0] == 403 for p in ("/api/tickets", "/api/radar", "/api/automations", "/api/redteam", "/api/directory", "/api/ticket/41249")))
+check("employee sees exactly their own pending invoices", mine["count"] == digs[0]["count"] and {b["id"] for b in mine["bills"]} == {b["id"] for b in digs[0]["bills"]})
+check("employee cannot load the full inbox, other approvers, automations or test data", all(e.req(p)[0] == 403 for p in ("/api/tickets", "/api/radar", "/api/automations", "/api/redteam", "/api/directory")))
+mt = J(e.req("/api/my/tickets")[1])["tickets"]; ids = {x["id"] for x in mt}
+check("employee has their own emails (sent by them, copied to them, or about their invoices)", len(ids) >= 1 and ids == S.MY_TICKETS[emp])
+d = J(e.req(f"/api/ticket/{next(iter(ids))}")[1]); check("employee can open one of their emails with the verdict, the drafted text and the proof", d["verdict"]["title"] and "text" in d and d["checks"] and d["readonly"] is True)
+notmine = next(x["id"] for x in P.tickets if x["id"] not in ids); check("employee cannot open an email that is not theirs", e.req(f"/api/ticket/{notmine}")[0] == 403)
+iv = J(e.req("/api/my/invoice/" + digs[0]["bills"][0]["id"])[1]); check("employee can open the full detail of an invoice waiting on them", iv["invoice"] == digs[0]["bills"][0]["bill"] and iv["step"] == 0 and iv["why"] and iv["line"])
+check("employee cannot open the detail of an invoice waiting on someone else", e.req("/api/my/invoice/" + other["bills"][0]["id"])[0] == 403)
+check("employee cannot record a decision on a draft (Finance only)", e.req("/api/decision", {"ticket_id": next(iter(ids)), "decision": "approve"})[0] == 403)
 check("employee cannot open the vendor area or run the triage tool", e.req("/api/vendor/invoices", {"as": v1["internalId"]})[0] == 403 and e.req("/api/triage", {"sender": "a@b.c", "body": "x"})[0] == 403)
 h = J(e.req("/api/help", {"q": "where is " + other["bills"][0]["bill"]})[1]); check("help will not show an employee an invoice that is waiting on someone else", h["source"] == "none")
 h = J(e.req("/api/help", {"q": "where is " + digs[0]["bills"][0]["bill"]})[1]); check("help does show an employee their own pending invoice", h["source"] == "records")
 
-b1, b2 = digs[0]["bills"][0]["bill"], digs[0]["bills"][1]["bill"]
+R1, R2 = digs[0]["bills"][0], digs[0]["bills"][1]; b1, b2 = R1["id"], R2["id"]; bill1 = P.bill_by_id[b1]
+vend1 = next(k for k, vid in S.VENDOR_LOGIN.items() if vid == bill1["entity"]); S.A.save_prefs(bill1["entity"], ["approved"])
 r = J(e.req("/api/my/approve", {"bills": [b1, b2]})[1]); check("an approver can approve invoices that are waiting on them", r["changed"] == 2 and r["count"] == digs[0]["count"] - 2 and r["done"] == 2)
-r = J(e.req("/api/my/approve", {"bills": [other["bills"][0]["bill"], "NOT-REAL"]})[1]); check("an approver cannot approve an invoice that is waiting on someone else", r["changed"] == 0 and other["bills"][0]["bill"] not in S.APPROVED)
-r = J(e.req("/api/my/approve", {"bills": [b2], "undo": True})[1]); check("an approval can be taken back", r["done"] == 1 and b2 not in S.APPROVED)
-check("approving in Tempo does not change the payment records", next(b for b in P.bills if b["tranId"] == b1)["status"] in ("Pending Approval", "Pending PO"))
-q = J(f.req("/api/approved")[1]); check("Finance sees who approved what, to post it", [x["bill"] for x in q["items"]] == [b1] and q["items"][0]["by"] == digs[0]["approver"])
-check("the approved list is closed to employees outside Finance", e.req("/api/approved")[0] == 403)
+check("the approved invoice now shows as Approved in the approver's own detail view", J(e.req("/api/my/invoice/" + b1)[1])["step"] == 1)
+vv = Who(); vv.login(vend1); row = next(x for x in J(vv.req("/api/vendor/invoices", {})[1])["invoices"] if x["invoice"] == bill1["tranId"])
+check("the vendor sees that invoice as Approved straight away, with the standard window and no invented date", row["status"] == "approved" and row["key_date"] is None and "5 to 10 business days" in row["line"])
+check("Finance totals drop by the approved invoices", J(f.req("/api/radar")[1])["total"] == sum(g["count"] for g in digs) - 2)
+check("a vendor who signed up for 'approved' gets a drafted update", any(x["invoice"] == bill1["tranId"] and x["status"].startswith("DRAFT") for x in J(f.req("/api/automations")[1])["live"]))
+r = J(e.req("/api/my/approve", {"bills": [other["bills"][0]["id"], "NOT-REAL"]})[1]); check("an approver cannot approve an invoice that is waiting on someone else", r["changed"] == 0 and other["bills"][0]["id"] not in S.APPROVED)
+r = J(e.req("/api/my/approve", {"bills": [b2], "undo": True})[1]); check("an approval can be taken back, and the invoice returns to waiting", r["done"] == 1 and b2 not in S.APPROVED and P.bill_by_id[b2]["status"] == "Pending Approval")
+import csv as _csv
+check("the data pack file on disk is not rewritten", next(x for x in _csv.DictReader(open(os.path.join(S.E.find_data_dir(), "vendor_bills.csv"))) if x["internalId"] == b1)["status"] in ("Pending Approval", "Pending PO"))
+q = J(f.req("/api/approved")[1]); check("Finance sees who approved what", [x["bill"] for x in q["items"]] == [R1["bill"]] and q["items"][0]["by"] == digs[0]["approver"])
+check("the approvals log is closed to employees outside Finance", e.req("/api/approved")[0] == 403)
 
 v = Who(); check("a vendor signs in", v.login(v1["remittanceEmail"])[0] == 200 and J(v.req("/api/me")[1])["role"] == "vendor")
 inv = J(v.req("/api/vendor/invoices", {})[1]); check("vendor sees only their own invoices", inv["vendor"] == v1["companyName"] and inv["total"] == sum(1 for b in P.bills if b["entity"] == v1["internalId"]))
