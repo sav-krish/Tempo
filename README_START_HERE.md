@@ -39,3 +39,6 @@ Full team guide: see the "NOVA x Orchestra: Team Guide" doc.
 - Also set `SECRET` to any long random text on Render so people stay signed in when the server restarts.
 - **Font:** Orchestra uses Degular, which is a licensed font. Put `Degular-Regular.woff2`, `Degular-Semibold.woff2` and `Degular-Bold.woff2` in `webapp/fonts/` and the site uses them; until then it falls back to Inter.
 - **Tests:** `python3 test_auth.py` should end with ALL PASS.
+
+- **Approving:** an approver can approve their own invoices on "My approvals". Tempo stores the sign-off (who, when) in `.state/approvals.jsonl` and Finance sees it under Approvals, ready to post. Tempo never edits the payment records. The file resets when a free Render instance restarts.
+- The landing page (`/`) now holds the sign-in itself; `/login` shows the same page.
