@@ -9,6 +9,7 @@ const ART={
  hero:'<svg viewBox="0 0 360 260" fill="none" stroke="#ebfedc" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><rect x="20" y="24" width="150" height="96" rx="14" stroke-opacity=".6"/><path d="M28 36l67 46 67-46" stroke-opacity=".6"/><path d="M172 72h44" stroke-dasharray="2 9"/><rect x="220" y="20" width="120" height="110" rx="14" fill="#ebfedc" fill-opacity=".1"/><path d="M238 48h84M238 70h84M238 92h50"/><path d="M280 132v34" stroke-dasharray="2 9"/><rect x="150" y="170" width="190" height="70" rx="14" fill="#ebfedc"/><path d="M172 206l12 12 22-26" stroke="#26330f" stroke-width="5"/><path d="M222 196h96M222 216h60" stroke="#26330f"/></svg>'
 };
 const IC={
+ robot:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="8" width="16" height="11" rx="3"/><path d="M12 8V4"/><circle cx="12" cy="3.2" r="1.2" fill="currentColor"/><circle cx="9" cy="13" r="1.3" fill="currentColor" stroke="none"/><circle cx="15" cy="13" r="1.3" fill="currentColor" stroke="none"/><path d="M9.5 16.5h5M2 12v3M22 12v3"/></svg>',
  inbox:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 13l3-8h12l3 8v6H3z"/><path d="M3 13h5l1 3h6l1-3h5"/></svg>',
  check:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M8 12l3 3 5-6"/></svg>',
  bolt:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 3L5 14h6l-1 7 8-11h-6z"/></svg>',
@@ -21,3 +22,9 @@ function el(t,a,...k){const e=document.createElement(t);for(const[n,v]of Object.
 const api=(u,b)=>fetch(u,b?{method:'POST',body:JSON.stringify(b)}:{}).then(r=>r.json());
 const art=k=>el('div',{class:'art'},svg(ART[k])), ico=k=>el('div',{class:'ico'},svg(IC[k]));
 function tracker(steps,step){const st=el('div',{class:'steps'},...steps.map(s=>el('div',{},el('i'),s)));if(step!=null)[...st.children].forEach((c,i)=>i<=step&&setTimeout(()=>c.classList.add('done'),120+i*200));return st}
+
+// Opening animation: the word Tempo keeps time, then the page appears. Once per browser session; any tap skips it.
+function splash(){let seen=false;try{seen=sessionStorage.getItem('splash')==='1';sessionStorage.setItem('splash','1')}catch(e){}
+ if(seen||matchMedia('(prefers-reduced-motion:reduce)').matches)return;
+ const s=el('div',{class:'splash','aria-hidden':'true'},el('div',{},el('div',{class:'sw-word'},...'Tempo'.split('').map((c,i)=>el('span',{style:`animation-delay:${.08*i}s`},c))),el('div',{class:'sw-beat'},...[0,1,2,3].map(i=>el('i',{style:`animation-delay:${.5+.16*i}s`}))),el('div',{class:'sw-by'},'by Orchestra')));
+ const done=()=>{s.classList.add('out');setTimeout(()=>s.remove(),450)};s.onclick=done;document.body.append(s);setTimeout(done,1900)}

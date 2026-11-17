@@ -196,7 +196,7 @@ def directory():
         pend = [b["tranId"] for b in bills if b["status"] in ("Pending Approval", "Pending PO")][:2]
         sched = [b["tranId"] for b in bills if E.bill_state(b, P)[0] == "scheduled"][:2]
         paid = [b["tranId"] for b in bills if E.bill_state(b, P)[0] == "paid"][:2]
-        out.append({"name": v["companyName"], "email": v["remittanceEmail"], "samples": {"in approval": pend, "scheduled": sched, "paid": paid}})
+        out.append({"id": v["internalId"], "name": v["companyName"], "email": v["remittanceEmail"], "samples": {"in approval": pend, "scheduled": sched, "paid": paid}})
     return {"vendors": sorted(out, key=lambda x: x["name"])}
 
 
@@ -247,16 +247,90 @@ def vid_of(tok):
     return vid if vid in P.vendor_by_id and hmac.compare_digest(vtoken(vid), tok or "") else None
 
 
+# ----------------------------------------------------------------------------- sign-in (Supabase Auth)
+# Supabase checks the email + password. This server then decides what that person may see from ITS OWN records:
+#   Finance staff -> the whole workspace ("ap") | any other active employee -> only their own approvals ("employee") | a vendor's remittance contact -> only that vendor ("vendor")
+import urllib.request, urllib.error, time
+SB_URL, SB_PUB = os.environ.get("SUPABASE_URL", "").rstrip("/"), os.environ.get("SUPABASE_PUBLISHABLE_KEY", "")
+AUTH_ON = bool(SB_URL and SB_PUB)
+SESSION_HOURS = 12
+VENDOR_LOGIN = {v["remittanceEmail"].lower(): v["internalId"] for v in P.vendors if v.get("remittanceEmail")}
+
+
+def identity(email):
+    """Map a signed-in email to a role using the records. Returns None if the email has no place in Tempo."""
+    email = (email or "").strip().lower()
+    e = P.emp_by_email.get(email)
+    if e and str(e.get("isInactive", "")).upper() not in ("T", "TRUE"):
+        return {"role": "ap" if e.get("department") == "Finance" else "employee", "id": e["internalId"], "email": email, "name": f"{e['firstName']} {e['lastName']}", "title": e.get("title", "")}
+    if email in VENDOR_LOGIN:
+        v = P.vendor_by_id[VENDOR_LOGIN[email]]
+        return {"role": "vendor", "id": v["internalId"], "email": email, "name": v["companyName"], "title": "Vendor"}
+    return None
+
+
+def sb_password_login(email, password):
+    """Ask Supabase to verify the password. Overridable in tests. Returns the verified email or raises."""
+    req = urllib.request.Request(f"{SB_URL}/auth/v1/token?grant_type=password", data=json.dumps({"email": email, "password": password}).encode(),
+                                 headers={"apikey": SB_PUB, "Content-Type": "application/json"}, method="POST")
+    return json.load(urllib.request.urlopen(req, timeout=15))["user"]["email"]
+
+
+def make_session(who):
+    body = base64.urlsafe_b64encode(json.dumps({**who, "exp": int(time.time()) + SESSION_HOURS * 3600}).encode()).decode()
+    return body + "." + hmac.new(SECRET, body.encode(), hashlib.sha256).hexdigest()
+
+
+def read_session(cookie):
+    try:
+        body, sig = cookie.rsplit(".", 1)
+        if not hmac.compare_digest(sig, hmac.new(SECRET, body.encode(), hashlib.sha256).hexdigest()): return None
+        d = json.loads(base64.urlsafe_b64decode(body))
+        return d if d["exp"] > time.time() and identity(d["email"]) else None      # re-checked against the records on every request
+    except Exception:
+        return None
+
+
+_tries = C.defaultdict(list)
+def login(body, ip):
+    now = time.time(); _tries[ip] = [t for t in _tries[ip] if now - t < 300]
+    if len(_tries[ip]) >= 8: return 429, {"ok": False, "message": "Too many tries. Wait a few minutes."}, None
+    _tries[ip].append(now)
+    email, pw = (body.get("email") or "").strip().lower(), body.get("password") or ""
+    bad = (401, {"ok": False, "message": "That email and password do not match."}, None)
+    if not email or not pw: return bad
+    try: verified = sb_password_login(email, pw).lower()
+    except urllib.error.HTTPError as e: return bad if e.code in (400, 401, 403, 422) else (502, {"ok": False, "message": "Sign-in service is not responding. Try again."}, None)
+    except Exception: return 502, {"ok": False, "message": "Sign-in service is not responding. Try again."}, None
+    who = identity(verified)
+    if not who: return 403, {"ok": False, "message": "This account has no access to Tempo."}, None
+    return 200, {"ok": True, "role": who["role"], "go": "/vendor" if who["role"] == "vendor" else "/team"}, make_session(who)
+
+
+def my_work(who):
+    g = next((x for x in memo("digests", lambda: A.approver_digests(P)) if x["email"].lower() == who["email"]), None)
+    return {"name": who["name"], "title": who["title"], "count": g["count"] if g else 0, "past_due": g["past_due"] if g else 0, "amount": g["amount"] if g else 0, "oldest": g["oldest"] if g else 0,
+            "bills": g["bills"] if g else [], "reminder": g["text"] if g else None}
+
+
 def vendor_login(body):
     vid = P.contact_vendor.get((body.get("email") or "").strip().lower())
     if not vid: return {"ok": False, "message": "We could not match that email to a vendor on file. Please contact Accounts Payable."}
     return {"ok": True, "token": vtoken(vid), "vendor": P.vendor_by_id[vid]["companyName"]}
 
 
-def vendor_invoices(body):
+def vendor_id(body, who):
+    """Which vendor may this request see? A vendor: only their own. Finance staff: any, for preview. No sign-in configured (local demo): the demo token."""
+    if who and who["role"] == "vendor": return who["id"]
+    if who and who["role"] == "ap" and body.get("as") in P.vendor_by_id: return body["as"]
+    if not AUTH_ON: return vid_of(body.get("token"))
+    return None
+
+
+def vendor_invoices(body, who=None):
     """Vendor view: ONLY this vendor's invoices: stage, the dates from the records, and the fact-checked status line.
     No approver, no amounts, no bank details, no other vendors."""
-    vid = vid_of(body.get("token"))
+    vid = vendor_id(body, who)
     if not vid: return {"ok": False, "message": "Please sign in again."}
     rows, counts = [], {k: 0 for k in A.KEYS + ["review"]}
     for b in P.bills:
@@ -270,8 +344,8 @@ def vendor_invoices(body):
             "as_of": E.fdate(E.SNAPSHOT.isoformat()), "prefs": A.load_prefs().get(vid, []), "events": A.EVENTS}
 
 
-def vendor_prefs(body):
-    vid = vid_of(body.get("token"))
+def vendor_prefs(body, who=None):
+    vid = who["id"] if who and who["role"] == "vendor" else (vid_of(body.get("token")) if not AUTH_ON else None)
     if not vid: return {"ok": False, "message": "Please sign in again."}
     return {"ok": True, "prefs": A.save_prefs(vid, body.get("events") or [])}
 
@@ -282,8 +356,11 @@ def automations():
 
 
 VENDOR_OK = re.compile(r"^/($|vendor$|favicon\.ico$|art\.js$|app\.css$|theme\.css$|brand/|fonts/|api/vendor/)")
-PAGES = {"/": "landing.html", "/team": "index.html", "/vendor": "vendor.html"}
+PUBLIC = re.compile(r"^/($|login$|favicon\.ico$|art\.js$|app\.css$|theme\.css$|brand/|fonts/|api/login$|api/logout$|api/me$)")
+EMPLOYEE_OK = re.compile(r"^/(team$|api/my$|api/help$|api/status$)")
+PAGES = {"/": "landing.html", "/team": "index.html", "/vendor": "vendor.html", "/login": "login.html"}
 TYPES = {".js": "text/javascript", ".css": "text/css", ".png": "image/png", ".svg": "image/svg+xml", ".woff2": "font/woff2", ".html": "text/html; charset=utf-8"}
+LOCAL = {"role": "ap", "id": "0", "email": "", "name": "Local demo", "title": "No sign-in configured"}
 
 
 _memo = {}
@@ -309,26 +386,56 @@ class H(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "private, max-age=86400" if cache else "no-store")      # fonts, logo, css, js are reused; data is always fresh
         self.send_header("Content-Security-Policy", "default-src 'self'; style-src 'unsafe-inline' 'self'; script-src 'unsafe-inline' 'self'; img-src 'self' data:"); self.end_headers(); self.wfile.write(b)
 
+    def who(self):
+        if not AUTH_ON: return LOCAL
+        m = re.search(r"(?:^|;\s*)tempo=([^;]+)", self.headers.get("Cookie", ""))
+        return read_session(m.group(1)) if m else None
+
+    def redirect(self, to, cookie=None):
+        self.send_response(302); self.send_header("Location", to); self.send_header("Content-Length", "0")
+        if cookie is not None: self.send_header("Set-Cookie", cookie)
+        self.end_headers()
+
+    def cookie(self, value, age):
+        secure = "; Secure" if self.headers.get("X-Forwarded-Proto") == "https" else ""
+        return f"tempo={value}; Path=/; HttpOnly; SameSite=Lax; Max-Age={age}{secure}"
+
     def locked(self):
-        """Two shared passwords when hosted. APP_PASSWORD = Orchestra team (sees everything). VENDOR_PASSWORD (optional) = vendor area only.
-        The server enforces it: a vendor-level visitor cannot load team pages or team data."""
+        """Who may load this path. With Supabase sign-in on: by role, enforced here on every request. Without it: the older shared passwords, or open on a local machine."""
+        p = self.path.split("?")[0]
+        if AUTH_ON:
+            w = self.who()
+            if PUBLIC.match(p) or (w and (w["role"] == "ap" or (w["role"] == "vendor" and VENDOR_OK.match(p)) or (w["role"] == "employee" and EMPLOYEE_OK.match(p)))): return False
+            if p.startswith("/api/"): self.send(401 if not w else 403, {"error": "Sign in first." if not w else "Your account cannot see this."})
+            else: self.redirect("/login" if not w else ("/vendor" if w["role"] == "vendor" else "/team"))
+            return True
         team, vend = os.environ.get("APP_PASSWORD"), os.environ.get("VENDOR_PASSWORD")
         if not team: return False
         try: got = base64.b64decode(self.headers.get("Authorization", "").split(" ", 1)[1]).decode().split(":", 1)[1]
         except Exception: got = ""
         if hmac.compare_digest(got, team): return False
         if vend and hmac.compare_digest(got, vend):
-            if VENDOR_OK.match(self.path.split("?")[0]): return False
+            if VENDOR_OK.match(p): return False
             self.send(403, b"<h1>Team sign-in needed</h1><p>This area is for Orchestra employees. <a href='/vendor'>Go to the vendor page</a>.</p>", "text/html; charset=utf-8"); return True
         self.send_response(401); self.send_header("WWW-Authenticate", 'Basic realm="Orchestra payment status"'); self.send_header("Content-Length", "0"); self.end_headers(); return True
 
     def do_GET(self):
         if self.locked(): return
         p = self.path.split("?")[0]
+        w = self.who()
+        if p == "/api/me": return self.send(200, {"auth": AUTH_ON, **({k: w[k] for k in ("role", "name", "email", "title")} if w else {"role": None})})
+        if p == "/api/my": return self.send(200, my_work(w))
+        if p == "/login" and AUTH_ON and w: return self.redirect("/vendor" if w["role"] == "vendor" else "/team")
+        if p == "/login" and not AUTH_ON: return self.redirect("/team")
+        if p == "/api/logout": return self.redirect("/", self.cookie("", 0))
         if p in PAGES: return self.send(200, open(os.path.join(ROOT, "webapp", PAGES[p]), "rb").read(), "text/html; charset=utf-8")
         if p in ("/app.css", "/art.js") or p.startswith("/fonts/") or p.startswith("/brand/"):
             f = os.path.join(ROOT, "webapp", *([os.path.basename(p)] if p in ("/app.css", "/art.js") else [p.split("/")[1], os.path.basename(p)]))
-            if os.path.isfile(f): return self.send(200, open(f, "rb").read(), TYPES.get(os.path.splitext(f)[1], "application/octet-stream"), cache=p.startswith(("/fonts/", "/brand/")))
+            if os.path.isfile(f):
+                data = open(f, "rb").read()
+                if p == "/app.css":      # only point the browser at brand font files that are really there (no failed downloads)
+                    data = re.sub(rb',url\(/fonts/([\w-]+\.woff2)\) format\("woff2"\)', lambda m: m.group(0) if os.path.isfile(os.path.join(ROOT, "webapp", "fonts", m.group(1).decode())) else b"", data)
+                return self.send(200, data, TYPES.get(os.path.splitext(f)[1], "application/octet-stream"), cache=p.startswith(("/fonts/", "/brand/")))
         if p == "/favicon.ico": return self.send(200, open(os.path.join(ROOT, "webapp", "brand", "logo.png"), "rb").read(), "image/png", cache=True)
         if p == "/api/automations": return self.send(200, automations())
         if p == "/api/tickets": return self.send(200, {"tickets": [ticket_row(t) for t in P.tickets], "stats": decisions_stats(), "has_key": bool(KEY),
@@ -349,11 +456,17 @@ class H(BaseHTTPRequestHandler):
     def do_POST(self):
         if self.locked(): return
         try:
-            body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
+            body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}"); w = self.who()
+            if self.path == "/api/login":
+                if not AUTH_ON: return self.send(200, {"ok": True, "go": "/team"})
+                code, out, sess = login(body, self.headers.get("X-Forwarded-For", self.client_address[0]).split(",")[0].strip())
+                if sess:
+                    b = json.dumps(out).encode(); self.send_response(200); self.send_header("Content-Type", "application/json"); self.send_header("Content-Length", str(len(b))); self.send_header("Set-Cookie", self.cookie(sess, SESSION_HOURS * 3600)); self.send_header("Cache-Control", "no-store"); self.end_headers(); self.wfile.write(b); return
+                return self.send(code, out)
             if self.path == "/api/vendor/login": return self.send(200, vendor_login(body))
-            if self.path == "/api/vendor/invoices": return self.send(200, vendor_invoices(body))
-            if self.path == "/api/vendor/prefs": return self.send(200, vendor_prefs(body))
-            if self.path == "/api/help": return self.send(200, A.help_answer(body.get("q"), P, AI))
+            if self.path == "/api/vendor/invoices": return self.send(200, vendor_invoices(body, w))
+            if self.path == "/api/vendor/prefs": return self.send(200, vendor_prefs(body, w))
+            if self.path == "/api/help": return self.send(200, A.help_answer(body.get("q"), P, AI, only_approver=w["email"] if w and w["role"] == "employee" else None))
             if self.path == "/api/portal": return self.send(200, portal(body))
             if self.path == "/api/ai_read": return self.send(200, ai_read(body))
             if self.path == "/api/polish": return self.send(200, polish(body))
@@ -361,7 +474,7 @@ class H(BaseHTTPRequestHandler):
             if self.path == "/api/decision":
                 tid = int(body["ticket_id"]); dec = body["decision"]
                 if tid not in TK or dec not in ("approve", "edit", "reject"): return self.send(400, {"error": "bad decision"})
-                d = {"ticket_id": tid, "decision": dec, "edited_text": (body.get("edited_text") or "")[:5000] if dec == "edit" else None, "at": dt.datetime.now().isoformat(timespec="seconds"), "rule": BY[tid]["_rule"]}
+                d = {"ticket_id": tid, "decision": dec, "by": (w or {}).get("email", ""), "edited_text": (body.get("edited_text") or "")[:5000] if dec == "edit" else None, "at": dt.datetime.now().isoformat(timespec="seconds"), "rule": BY[tid]["_rule"]}
                 DECISIONS[tid] = d; open(DEC_FILE, "a").write(json.dumps(d) + "\n")
                 return self.send(200, {"ok": True, "stats": decisions_stats()})
         except Exception as e:
@@ -374,6 +487,6 @@ class H(BaseHTTPRequestHandler):
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", "8790"))
     host = os.environ.get("HOST", "127.0.0.1")
-    if host != "127.0.0.1" and not os.environ.get("APP_PASSWORD"): sys.exit("Refusing to listen beyond this computer without APP_PASSWORD set.")
-    print(f"Copilot web app on http://{host}:{port}  (nothing is ever sent)")
+    if host != "127.0.0.1" and not (AUTH_ON or os.environ.get("APP_PASSWORD")): sys.exit("Refusing to listen beyond this computer without sign-in (SUPABASE_URL + SUPABASE_PUBLISHABLE_KEY) or APP_PASSWORD.")
+    print(f"Tempo on http://{host}:{port}  (sign-in: {'Supabase' if AUTH_ON else 'shared password' if os.environ.get('APP_PASSWORD') else 'off, local only'}; nothing is ever sent)")
     HTTPServer((host, port), H).serve_forever()

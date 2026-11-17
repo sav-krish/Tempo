@@ -1,14 +1,15 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Orchestra · Invoice payment status</title>
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Tempo · Orchestra invoice payment status</title>
 <link rel="stylesheet" href="/theme.css"><link rel="stylesheet" href="/app.css"></head><body>
-<header><div class="bar"><a class="brand" href="/"><img src="/brand/logo.png" alt="Orchestra" onerror="this.remove()"><span>Payment status</span></a><nav style="gap:8px"><a class="hbtn" href="/vendor" style="text-decoration:none">For vendors</a><a class="hbtn" href="/team" style="text-decoration:none;background:var(--brand);color:var(--brand-ink)">Orchestra staff</a></nav></div></header>
+<header><div class="bar"><a class="brand" href="/"><img src="/brand/logo.png" alt="Orchestra" onerror="this.remove()"><span>Tempo</span></a><nav style="gap:8px"><a class="hbtn" href="/vendor" style="text-decoration:none">For vendors</a><a class="hbtn" href="/team" style="text-decoration:none;background:var(--brand);color:var(--brand-ink)">Orchestra staff</a></nav></div></header>
 <main class="view" id="app"></main>
-<footer><div><span>Orchestra Accounts Payable · payment status</span><span><a href="/vendor">Vendors</a> · <a href="/team">Orchestra staff</a></span></div></footer>
+<footer><div><span>Tempo · Orchestra Accounts Payable</span><span><a href="/vendor">Vendors</a> · <a href="/team">Orchestra staff</a></span></div></footer>
 <script src="/art.js"></script><script>
+splash();
 const block=(a,k,t,d,rev)=>el('div',{class:'block'+(rev?' rev':'')},art(a),el('div',{},el('div',{class:'k'},k),el('h3',{},t),el('p',{},d)));
 const qa=(q,a)=>el('div',{class:'card'},el('h3',{},q),el('p',{},a));
 const door=(a,t,d,items,href,l)=>el('a',{class:'card link',href,style:'text-decoration:none;color:inherit;display:block'},art(a),el('h3',{style:'font-size:22px'},t),el('p',{class:'muted',style:'font-size:15px'},d),el('ul',{class:'muted',style:'padding-left:18px;margin:0 0 18px;font-size:14px'},...items.map(i=>el('li',{},i))),el('span',{class:'btn'},l));
 document.getElementById('app').append(
- el('section',{style:'text-align:center;padding:26px 0 8px'},el('h1',{style:'font-size:48px;max-width:16ch;margin:0 auto 14px'},'Track an Orchestra invoice payment'),el('p',{class:'sub',style:'margin:0 auto 28px'},'See where an invoice stands in seconds. No email, no waiting for a reply.'),el('div',{class:'row',style:'justify-content:center'},el('a',{class:'btn',href:'/vendor'},'Check my invoices'),el('a',{class:'btn sec',href:'/team'},'I work at Orchestra'))),
+ el('section',{style:'text-align:center;padding:26px 0 8px'},el('h1',{style:'font-size:48px;max-width:16ch;margin:0 auto 14px'},'Tempo tracks every Orchestra invoice payment'),el('p',{class:'sub',style:'margin:0 auto 28px'},'See where an invoice stands in seconds. No email, no waiting for a reply.'),el('div',{class:'row',style:'justify-content:center'},el('a',{class:'btn',href:'/vendor'},'Check my invoices'),el('a',{class:'btn sec',href:'/team'},'I work at Orchestra'))),
  el('section',{},el('h2',{style:'text-align:center'},'Which one are you?'),el('div',{class:'two',style:'margin-top:18px'},
   door('track','I’m a vendor','Check your own invoices without emailing anyone.',['Only your invoices are shown','Every stage, from Received to Paid','Optional email updates at each stage'],'/vendor','Check my invoices'),
   door('team','I work at Orchestra','The Accounts Payable workspace.',['Answer payment emails with proof','See and chase pending approvals','Reminders and vendor updates'],'/team','Open the workspace'))),
