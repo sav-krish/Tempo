@@ -52,3 +52,8 @@ Full team guide: see the "NOVA x Orchestra: Team Guide" doc.
 - **Harmony for everyone:** staff and vendors both have Harmony (bottom right). Vendors get vendor answers and can only look up their own invoices. Asking Harmony for "the tour" replays the welcome tour.
 - **Welcome tour:** shown the first time each account signs in, with a different tour for vendors, employees and Finance.
 - **Speed:** the stylesheet and script are cached by the browser, and `.github/workflows/keep-awake.yml` opens the site every 10 minutes so the free Render instance does not go to sleep.
+
+## NEW (Nov 17): New ticket, Lookup, sign-in pluck
+- **New ticket** (Finance): paste an email, or upload a ticket file in the data-pack format (Thursday's batch works as-is). Each ticket is classified on the spot (sender, invoice, risk check, decision, time taken) and joins the inbox, where Gemini writes the reply and it can be approved and sent. Uploading the same file twice does not duplicate tickets.
+- **Lookup** (Finance): search any invoice (messy numbers work), vendor name or contact email and see the full record: approver, payments, runs, why it has its status, what the vendor is told, and the emails about it. Every ticket has "Check it yourself in Lookup".
+- **Sign-in:** after a correct password, a short animation plucks the strings (a chord for staff, a single string for vendors) with a quiet plucked sound made in the browser. Click to skip; turned off for people who turn off motion.

@@ -37,7 +37,7 @@ def match(tid):
 def ticket_row(t):
     o = BY[t["id"]]
     return {"id": t["id"], "subject": t["subject"], "from": t["via"]["source"]["from"]["address"], "type": o["output_type"], "lane": LANE[o["output_type"]],
-            "bucket": bucket(o), "priority": o["priority"], "flags": o["flags"], "tag": o["reason_tag"], "rule": o["_rule"], "decision": (DECISIONS.get(t["id"]) or {}).get("decision")}
+            "bucket": bucket(o), "new": t["id"] in NEW, "category": CATEGORY.get(o["_rule"], o["_rule"]), "priority": o["priority"], "flags": o["flags"], "tag": o["reason_tag"], "rule": o["_rule"], "decision": (DECISIONS.get(t["id"]) or {}).get("decision")}
 
 
 def evidence(o):
@@ -396,7 +396,7 @@ def login(body, ip):
         return 403, {"ok": False, "switch": "vendor", "message": "Sorry, we couldn’t find you as Orchestra staff. Are you a vendor instead?"}, None
     if door == "vendor" and who["role"] != "vendor":
         return 403, {"ok": False, "switch": "staff", "message": "Sorry, we couldn’t find you as a vendor. Do you work at Orchestra instead?"}, None
-    return 200, {"ok": True, "role": who["role"], "go": "/vendor" if who["role"] == "vendor" else "/team"}, make_session(who)
+    return 200, {"ok": True, "role": who["role"], "name": who["name"], "go": "/vendor" if who["role"] == "vendor" else "/team"}, make_session(who)
 
 
 # Approvals made in Tempo. Tempo is the place approvals happen: there is no other finance system connected.
@@ -486,6 +486,124 @@ def my_invoice(who, bid):
     return {**row, "invoice": b["tranId"], "date": E.fdate(b["tranDate"]), "step": A.stage_of(b, P), "steps": A.STAGES, "line": line, "po": b.get("poNumber") or "", "memo": b.get("memo") or "", "entity": b.get("subsidiary") or "", "status": b["status"], "tickets": tix,
             "needs_po": bool(row["approved"]) and b["status"] == "Pending PO",
             "why": (f"This invoice is {row['past_due']} days past its due date. " if row["past_due"] else f"This invoice has been waiting {row['age']} days. ") + ("The vendor has already emailed to ask about it. " if tix else "") + "Until you approve it, the payment cannot be scheduled and nobody can give the vendor a date."}
+
+
+# ----------------------------------------------------------------------------- manual lookup (Finance)
+# If someone doubts the AI's judgement, they search the records themselves and see everything the decision was based on.
+CATEGORY = {"status_paid": "Payment status: paid", "status_released": "Payment status: sent", "status_scheduled": "Payment status: scheduled", "status_approved_no_run": "Payment status: approved",
+            "status_multi": "Payment status: several invoices", "not_on_file": "Invoice not on file", "not_on_file_linked": "Invoice not on file (asked before)", "holding_threat": "Escalation: threat",
+            "holding_exec_cc": "Escalation: executive copied", "fraud": "Possible fraud", "early_or_fee": "Early payment or late fee", "paid_not_received": "Paid, but not received",
+            "pending_to_approver": "Waiting on approver", "records_conflict": "Records disagree", "returned": "Payment returned", "unauthorized": "Sender not authorised", "duplicate": "Duplicate",
+            "machine": "Automated message", "misrouted_ar": "Wrong team: Accounts Receivable", "misrouted_hr": "Wrong team: payroll/HR", "no_reply": "No-reply sender", "no_request": "No request", "unresolved": "Unknown account"}
+
+
+def bill_card(b):
+    state, rec, _ = E.bill_state(b, P); nm, em, inact = E.approver_for(b, P)
+    line, _, _ = E.line_for(b, P); ap = APPROVED.get(b["internalId"])
+    return {"id": b["internalId"], "invoice": b["tranId"], "vendor": b["entityName"], "vendor_id": b["entity"], "amount": float(b["userTotal"]), "currency": b.get("currency") or "",
+            "date": E.fdate(b["tranDate"]), "due": E.fdate(b["dueDate"]), "status": b["status"], "approval": b["approvalStatus"], "po": b.get("poNumber") or "", "memo": b.get("memo") or "",
+            "entity": b.get("subsidiary") or "", "approver": nm, "approver_email": em, "delegate_for": inact or "", "state": state, "step": A.stage_of(b, P), "steps": A.STAGES, "line": line,
+            "approved_in_tempo": {"by": ap["name"], "at": ap["at"][:16].replace("T", " ")} if ap else None, "why": why_stage(b),
+            "payments": [{"id": p["internalId"], "date": E.fdate(p["tranDate"]), "method": p["paymentMethod"], "ref": p["referenceNumber"], "release": p["custbody_release_status"],
+                          "released": E.fdate(p["custbody_released_date"]) if p.get("custbody_released_date") else "", "settled": E.fdate(p["custbody_settled_date"]) if p.get("custbody_settled_date") else "",
+                          "failure": p.get("custbody_failure_reason") or ""} for p in P.pay_by_bill.get(b["internalId"], [])],
+            "runs": [{"run": r["run_id"], "date": E.fdate(r["run_date"]), "status": r["run_status"]} for r in P.run_by_bill.get(b["internalId"], [])],
+            "emails": [{**ticket_row(TK[i]), "category": CATEGORY.get(BY[i]["_rule"], BY[i]["_rule"])} for i in sorted(BILL_TICKETS[b["internalId"]]) if i in TK]}
+
+
+def lookup(q):
+    """Search by invoice number (any messy form), vendor name, or a contact email. Read-only."""
+    q = (q or "").strip()[:200]
+    if len(q) < 2: return {"q": q, "bills": [], "vendors": []}
+    t = {"id": 0, "subject": "", "comments": [], "custom_fields": []}
+    hits = {}
+    for c in E.invoice_candidates(t, q, P) | {E.norm(q)}:
+        for b in P.by_full.get(c, []) + (P.by_tail.get(c, []) if c.isdigit() and len(c) >= 4 else []): hits[b["internalId"]] = b
+    ql = q.lower(); vids = []
+    if "@" in ql and ql in P.contact_vendor: vids.append(P.contact_vendor[ql])
+    vids += [v["internalId"] for v in P.vendors if ql in v["companyName"].lower() and v["internalId"] not in vids]
+    vids += [x for x in E.fuzzy_vendors(q, P) if x not in vids]
+    vendors = []
+    for vid in vids[:5]:
+        v = P.vendor_by_id[vid]; mine = [b for b in P.bills if b["entity"] == vid]
+        cnt = C.Counter((A.KEYS[s] if s is not None else "review") for s in (A.stage_of(b, P) for b in mine))
+        vendors.append({"id": vid, "name": v["companyName"], "contacts": sorted(k for k, x in P.contact_vendor.items() if x == vid), "terms": v.get("terms") or "", "total": len(mine), "counts": cnt,
+                        "open": [{"id": b["internalId"], "invoice": b["tranId"], "status": b["status"], "step": A.stage_of(b, P), "due": E.fdate(b["dueDate"]), "amount": float(b["userTotal"])}
+                                 for b in sorted(mine, key=lambda b: b["tranDate"], reverse=True) if A.stage_of(b, P) != 4][:30]})
+    bills = sorted(hits.values(), key=lambda b: b["tranDate"], reverse=True)[:8]
+    if not bills and len(vendors) == 0 and len(q) >= 3:
+        bills = [b for b in P.bills if q.lower() in (b.get("memo") or "").lower() or q.lower() in (b.get("poNumber") or "").lower()][:8]
+    return {"q": q, "bills": [bill_card(b) for b in bills], "vendors": vendors}
+
+
+# ----------------------------------------------------------------------------- new ticket intake (Finance)
+# A pasted email, one ticket from the case's JSON format, or a whole file (Thursday's batch). Each one is classified by the same engine,
+# then joins the inbox like any other ticket: verdict, Gemini summary and reply, proof, approve and send.
+NEW = {}
+INTAKE_FILE = os.path.join(A.STATE_DIR, "intake.jsonl")
+
+
+def add_ticket(t, users=(), save=True):
+    import time
+    t0 = time.time()
+    for u in users or []:
+        if u.get("id") is not None and u["id"] not in P.users: P.users[u["id"]] = u
+    if t["id"] in TK: return t["id"], False
+    t.setdefault("custom_fields", []); t.setdefault("email_cc_ids", [])
+    res, aud = E.run([t], P)
+    P.tickets.insert(0, t); TK[t["id"]] = t; BY[t["id"]] = res[0]; RESULTS.append(res[0]); AUDIT.append(aud[0])
+    c, o = E.build_ctx(t, P), res[0]
+    if c.emp: MY_TICKETS[c.sender].add(t["id"])
+    for b in ([P.bill_by_id[e["bill"]] for e in o["_evidence"] if "bill" in e] or c.bill_hits):
+        BILL_TICKETS[b["internalId"]].add(t["id"])
+        if A.stage_of(b, P) == 0: MY_TICKETS[E.approver_for(b, P)[1].lower()].add(t["id"])
+    NEW[t["id"]] = {"at": dt.datetime.now().isoformat(timespec="seconds"), "ms": round((time.time() - t0) * 1000)}
+    if save:
+        os.makedirs(A.STATE_DIR, exist_ok=True); open(INTAKE_FILE, "a").write(json.dumps({"ticket": t, "users": list(users or [])}) + "\n")
+    return t["id"], True
+
+
+def classification(tid):
+    t, o = TK[tid], BY[tid]; c = E.build_ctx(t, P)
+    bills = [P.bill_by_id[e["bill"]] for e in o["_evidence"] if "bill" in e] or c.bill_hits[:3]
+    vid = c.vendor_from_sender
+    return {**ticket_row(t), "category": CATEGORY.get(o["_rule"], o["_rule"]), "verdict": verdict(o), "ms": NEW.get(tid, {}).get("ms"),
+            "sender": {"address": c.sender, "known": bool(vid or c.emp), "who": P.vendor_by_id[vid]["companyName"] if vid else ("Orchestra employee" if c.emp else "Not on file")},
+            "invoices": [{"invoice": b["tranId"], "vendor": b["entityName"], "step": A.stage_of(b, P), "status": b["status"]} for b in bills],
+            "signals": [k for k, v in E.rule_signals(c, P).items() if v and k in ("bank_change", "sign_in_link", "lookalike_domain", "threat", "early_pay", "late_fee", "not_received", "machine", "no_reply_sender")]}
+
+
+def intake(body):
+    import itertools
+    next_id = max(itertools.chain([50000], (k for k in TK if k < 900000))) + 1
+    out = []
+    if body.get("tickets") is not None or body.get("ticket") is not None:
+        tickets = body.get("tickets") or [body["ticket"]]
+        if not isinstance(tickets, list) or not tickets: return {"ok": False, "message": "The file has no tickets in it."}
+        for t in tickets[:200]:
+            if not isinstance(t, dict) or not t.get("comments") and not t.get("description"):
+                continue
+            t = copy.deepcopy(t)
+            if not t.get("comments"): t["comments"] = [{"id": 1, "author_id": t.get("requester_id"), "public": True, "body": t.get("description", ""), "attachments": []}]
+            if not isinstance(t.get("id"), int): t["id"] = next_id; next_id += 1
+            if not t.get("via"):
+                u = P.users.get(t.get("requester_id")) or next((u for u in body.get("users") or [] if u.get("id") == t.get("requester_id")), {})
+                t["via"] = {"channel": "email", "source": {"from": {"address": u.get("email", ""), "name": u.get("name", "")}}}
+            tid, fresh = add_ticket(t, body.get("users") or [])
+            out.append({**classification(tid), "already": not fresh})
+    else:
+        sender, text = (body.get("sender") or "").strip().lower(), (body.get("body") or "").strip()
+        if not sender or not text: return {"ok": False, "message": "Add who it is from and the message."}
+        known = next((u for u in P.users.values() if (u.get("email") or "").lower() == sender), None)
+        uid = known["id"] if known else 800000 + next_id
+        users = [] if known else [{"id": uid, "name": body.get("name") or sender.split("@")[0], "email": sender, "role": "end-user"}]
+        t = {"id": next_id, "subject": (body.get("subject") or "(no subject)")[:200], "description": text[:8000], "status": "new", "group": "Accounts Payable", "requester_id": uid, "email_cc_ids": [],
+             "via": {"channel": "email", "source": {"from": {"address": sender, "name": body.get("name") or ""}}}, "created_at": dt.datetime.now().isoformat(timespec="seconds") + "Z",
+             "custom_fields": [{"id": "linked_ticket_ids", "value": []}], "comments": [{"id": 1, "author_id": uid, "public": True, "body": text[:8000], "created_at": dt.datetime.now().isoformat(timespec="seconds") + "Z", "attachments": []}]}
+        tid, _ = add_ticket(t, users); out.append({**classification(tid), "already": False})
+    if not out: return {"ok": False, "message": "No tickets could be read from that file. It should look like the tickets.json in the data pack."}
+    for k in ("digests", "radar"): _memo.pop(k, None)
+    return {"ok": True, "items": out, "counts": dict(C.Counter(x["bucket"] for x in out))}
 
 
 def approved_queue():
@@ -637,6 +755,10 @@ if os.path.exists(APPR_FILE):
         if _d.get("undo"):
             if APPROVED.pop(_d["bill"], None): set_approved(_d["bill"], False)
         elif _d["bill"] in P.bill_by_id: APPROVED[_d["bill"]] = _d; set_approved(_d["bill"], True)
+if os.path.exists(INTAKE_FILE):
+    for _l in open(INTAKE_FILE):
+        try: _d = json.loads(_l); add_ticket(_d["ticket"], _d.get("users") or [], save=False)
+        except Exception: pass
 threading.Thread(target=warm, daemon=True).start()
 
 
@@ -692,6 +814,7 @@ class H(BaseHTTPRequestHandler):
         if p == "/api/me": return self.send(200, {"auth": AUTH_ON, **({k: w[k] for k in ("role", "name", "email", "title")} if w else {"role": None})})
         if p == "/api/my": return self.send(200, my_work(w))
         if p == "/api/approved": return self.send(200, approved_queue())
+        if p == "/api/lookup": return self.send(200, lookup(urllib.request.unquote((self.path.split("q=", 1) + [""])[1].split("&")[0]).replace("+", " ")))
         if p == "/api/logout": return self.redirect("/", self.cookie("", 0))
         if p in PAGES: return self.send(200, page(PAGES[p]), "text/html; charset=utf-8")
         if p in ("/app.css", "/art.js") or p.startswith("/fonts/") or p.startswith("/brand/"):
@@ -727,7 +850,9 @@ class H(BaseHTTPRequestHandler):
     def do_POST(self):
         if self.locked(): return
         try:
-            body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}"); w = self.who()
+            n = int(self.headers.get("Content-Length", 0))
+            if n > 8_000_000: return self.send(413, {"error": "That file is too big."})
+            body = json.loads(self.rfile.read(n) or b"{}"); w = self.who()
             if self.path == "/api/login":
                 if not AUTH_ON: return self.send(200, {"ok": True, "go": "/team"})
                 code, out, sess = login(body, self.headers.get("X-Forwarded-For", self.client_address[0]).split(",")[0].strip())
@@ -735,6 +860,7 @@ class H(BaseHTTPRequestHandler):
                     b = json.dumps(out).encode(); self.send_response(200); self.send_header("Content-Type", "application/json"); self.send_header("Content-Length", str(len(b))); self.send_header("Set-Cookie", self.cookie(sess, SESSION_HOURS * 3600)); self.send_header("Cache-Control", "no-store"); self.end_headers(); self.wfile.write(b); return
                 return self.send(code, out)
             if self.path == "/api/my/approve": return self.send(200, my_approve(body, w))
+            if self.path == "/api/intake": return self.send(200, intake(body))
             if self.path == "/api/vendor/login": return self.send(200, vendor_login(body))
             if self.path == "/api/vendor/invoices": return self.send(200, vendor_invoices(body, w))
             if self.path == "/api/vendor/prefs": return self.send(200, vendor_prefs(body, w))
