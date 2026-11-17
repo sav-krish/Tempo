@@ -6,8 +6,8 @@
   "steps": [
    "Open Inbox and find the email, or type the invoice number here in Help.",
    "Read the verdict at the top: it says Paid, Scheduled, Approved or Waiting for approval, with the record it came from.",
-   "If a reply is drafted, check it against the proof panel, then press Approve.",
-   "Send the approved reply from the real AP mailbox. This tool never sends."
+   "If a reply is drafted, check it against the proof panel.",
+   "Press Approve and send. The reply goes back to the sender in the same email thread."
   ]
  },
  {
