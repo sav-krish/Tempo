@@ -286,12 +286,23 @@ def email_out(to, subject, text):
         return f"The email could not be sent ({type(e).__name__}); it was delivered inside Tempo only."
 
 
+def deliver(d):
+    """Put the reply where the sender will see it. An email that came in through Zendesk is answered on that same Zendesk
+    ticket, so it lands in the sender's inbox in the thread they started. Anything else goes out by email when mail is set up.
+    The vendor also always sees it under Messages on their Tempo page."""
+    t = TK.get(d.get("ticket_id"))
+    if t and t.get("_source") == "zendesk" and ZD.on:
+        try: return ZD.reply(t["id"], d["text"])
+        except Exception as e: return f"Zendesk did not take the reply ({type(e).__name__}); " + email_out(d["to"], d["subject"], d["text"])
+    return email_out(d["to"], d["subject"], d["text"])
+
+
 def send_message(mid, who):
     """A person presses Send on an approved message. Only Finance can."""
     d = next((x for x in APPROVED_REPLIES if x["id"] == mid), None)
     if not d or not who or who["role"] != "ap": return {"ok": False, "message": "That message cannot be sent."}
     if d.get("sent_at"): return {"ok": True, "already": True, **d}
-    d.update({"status": "Sent", "sent_at": dt.datetime.now().isoformat(timespec="minutes").replace("T", " "), "sent_by": who.get("name") or "Reviewer", "delivery": email_out(d["to"], d["subject"], d["text"])})
+    d.update({"status": "Sent", "sent_at": dt.datetime.now().isoformat(timespec="minutes").replace("T", " "), "sent_by": who.get("name") or "Reviewer", "delivery": deliver(d)})
     save_outbox()
     return {"ok": True, **d}
 
@@ -470,6 +481,9 @@ def my_approve(body, who):
                 d = {"bill": bid, "by": who["email"], "undo": True, "at": dt.datetime.now().isoformat(timespec="seconds")}; APPROVED.pop(bid); set_approved(bid, False)
             elif not undo and bid in mine:
                 d = {"bill": bid, "by": who["email"], "name": who["name"], "at": dt.datetime.now().isoformat(timespec="seconds"), "undo": False, "row": mine[bid]}; APPROVED[bid] = d; set_approved(bid, True)
+                if NS.on:
+                    try: d["netsuite"] = NS.approve(bid)
+                    except Exception as e: d["netsuite"] = f"Not written to NetSuite yet ({type(e).__name__}); it is recorded in Tempo."
                 b = P.bill_by_id[bid]
                 if "approved" in A.load_prefs().get(str(b["entity"]), []) and A.stage_of(b, P) == 1:       # the vendor asked to hear about this stage
                     note = A.vendor_notice(b, P, "approved")
