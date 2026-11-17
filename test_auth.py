@@ -108,6 +108,12 @@ check("vendor cannot load any staff page or data", v.req("/team")[0] == 302 and 
 t = Who(); t.o.addheaders = [("Cookie", "tempo=" + S.make_session({"role": "ap", "id": "1", "email": ap, "name": "x", "title": "x"})[:-4] + "0000")]; check("a tampered session cookie is refused", t.req("/api/tickets")[0] == 401)
 t = Who(); t.o.addheaders = [("Cookie", "tempo=" + S.make_session({"role": "ap", "id": "1", "email": "stranger@example.com", "name": "x", "title": "x"}))]; check("a session for an email no longer in the records is refused", t.req("/api/tickets")[0] == 401)
 v.req("/api/logout"); check("after sign-out the data is closed again", v.req("/api/vendor/invoices", {})[0] == 401)
+still = next(b for g in S.A.approver_digests(P) if g["email"] == emp for b in g["bills"])
+r = f.req("/api/threads/new", {"kind": "invoice", "ref": still["bill"], "text": "Can you look at this one?"}); tid = J(r[1])["id"]
+check("an approver can open Threads and read a thread about their own invoice", e.req("/api/threads")[0] == 200 and e.req("/api/threads/" + tid)[0] == 200)
+o2 = Who(); o2.login(other["email"]); check("another approver cannot read it", o2.req("/api/threads/" + tid)[0] == 403)
+check("vendors cannot reach Threads", v.req("/api/threads")[0] in (401, 403))
+c = Who(); check("the Slack command answers only requests signed by Slack", c.req("/api/slack/command", {})[0] == 401)
 for _ in range(9): r = Who().login(ap, "wrong")
 check("repeated wrong passwords are slowed down", r[0] == 429)
 print("\nALL PASS" if ok else "\nSOME FAILED"); raise SystemExit(0 if ok else 1)
