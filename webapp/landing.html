@@ -9,8 +9,8 @@
  document.querySelectorAll('.wv').forEach((svg,side)=>layers.forEach(([base,a1,a2,a3,p1,p2,fill,op,dur],i)=>{let d='M0,-500';
   for(let y=-L;y<=1000;y+=10){const t=2*Math.PI*y/L,x=base+a1*Math.sin(t+p1+side)+a2*Math.sin(2*t+p2)+a3*Math.sin(3*t+p1*p2+side*2);d+=` L${x.toFixed(1)},${y}`}
   const p=document.createElementNS(NS,'path');p.setAttribute('d',d+' L0,1000 Z');p.setAttribute('fill',fill);p.setAttribute('fill-opacity',op);p.style.animation=`flow ${dur+side*7}s linear infinite ${(i+side)%2?'reverse':''}`;svg.append(p)}))})();
-const wait=splash()?1.75:0, $=s=>document.querySelector(s);
-const rise=(n,i)=>{n.classList.add('rise');n.style.animationDelay=(wait+.12*i)+'s';return n};
+const wait=splash()?2.35:0, $=s=>document.querySelector(s);
+const rise=(n,i)=>{n.classList.add('rise');n.style.animationDelay=(wait+.07*i)+'s';return n};
 const WHO={vendor:{say:'See where every one of your invoices stands.',pts:[['track','The stage of each invoice'],['records','Dates from our payment records'],['bell','Email updates, if you want them']],go:'/vendor'},
  staff:{say:'Answer payment emails and clear your approvals.',pts:[['mail','Replies with proof'],['person','Your approvals in one list'],['bell','Reminders that send themselves']],go:'/team'}};
 let who='vendor',ME={};

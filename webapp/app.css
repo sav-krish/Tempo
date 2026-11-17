@@ -114,3 +114,25 @@ a.lnk{color:var(--ink);text-decoration:none;border-bottom:1.5px solid var(--line
 @media(max-width:900px){.wv{width:16vw;opacity:.7}}
 @media(max-width:620px){.wv{display:none}}
 @media(prefers-reduced-motion:reduce){.aura{opacity:1}.wv path{animation:none!important}}
+
+/* --- v7: opening animation (push in through the mark, blocks tumble out to the edges), and snappier motion everywhere */
+.splash{perspective:1000px;overflow:hidden}.splash>div{position:absolute}
+.splash>.sp-logo{left:50%;top:50%;translate:-50% -50%;width:min(56vw,460px);aspect-ratio:658/114;display:block;background:var(--brand-ink);-webkit-mask:url(/brand/logo.png) center/contain no-repeat;mask:url(/brand/logo.png) center/contain no-repeat;opacity:0;animation:spLogo 1.25s cubic-bezier(.5,0,.2,1) forwards}
+@keyframes spLogo{0%{opacity:0;transform:scale(.9)}22%{opacity:1;transform:scale(1)}48%{opacity:1;transform:scale(1.06)}100%{opacity:0;transform:scale(3.4)}}
+.sp-stage{inset:0;transform-style:preserve-3d;width:auto!important}
+.cube{--s:clamp(64px,10vw,140px);position:absolute;left:50%;top:50%;width:var(--s);height:var(--s);margin:calc(var(--s)/-2) 0 0 calc(var(--s)/-2);transform-style:preserve-3d;opacity:0;animation:cube 2s cubic-bezier(.35,.05,.2,1) forwards;will-change:transform,opacity}
+.cube i{position:absolute;inset:0;background:#ebfedc}
+.cube i:nth-child(1){transform:translateZ(calc(var(--s)/2))}.cube i:nth-child(2){transform:rotateY(180deg) translateZ(calc(var(--s)/2));background:#cfe8bb}
+.cube i:nth-child(3){transform:rotateY(90deg) translateZ(calc(var(--s)/2));background:#dcf3ca}.cube i:nth-child(4){transform:rotateY(-90deg) translateZ(calc(var(--s)/2));background:#c6e0b1}
+.cube i:nth-child(5){transform:rotateX(90deg) translateZ(calc(var(--s)/2));background:#e2f8d1}.cube i:nth-child(6){transform:rotateX(-90deg) translateZ(calc(var(--s)/2));background:#bcd8a6}
+@keyframes cube{0%{opacity:0;transform:translate3d(0,0,-700px) rotateX(0) rotateY(0) scale(.3)}10%{opacity:1}
+ 50%{opacity:1;transform:translate3d(calc(var(--x)*.42),calc(var(--y)*.42),-60px) rotateX(var(--rx)) rotateY(var(--ry)) scale(.8)}
+ 82%{opacity:1;transform:translate3d(var(--x),var(--y),80px) rotateX(360deg) rotateY(360deg) scale(1.15)}
+ 100%{opacity:0;transform:translate3d(calc(var(--x)*1.9),calc(var(--y)*1.9),520px) rotateX(360deg) rotateY(360deg) scale(1.8)}}
+.sp-mid{inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;width:auto!important}
+.sw-by{animation-delay:1.85s}.splash.out{transform:none;opacity:0}.splash .sw-beat i{opacity:0}
+@keyframes beat{0%{opacity:0}50%{transform:scale(1.5);opacity:1}100%{opacity:1}}
+/* snappier everywhere */
+.view>*{animation-duration:.36s}.view>:nth-child(2){animation-delay:.03s}.view>:nth-child(3){animation-delay:.06s}.view>:nth-child(4){animation-delay:.09s}.view>:nth-child(5){animation-delay:.12s}.view>:nth-child(n+6){animation-delay:.14s}
+.pop{animation-duration:.26s}.chk{animation-duration:.28s}.bars .b i{transition-duration:.6s}.steps i::after{transition-duration:.3s}.card.link{transition-duration:.18s}.reveal{transition-duration:.45s}
+.btn,.hbtn,nav button,.seg button{transition-duration:.12s}.item:hover .chev{transition-duration:.15s}.rise{animation-duration:.55s}

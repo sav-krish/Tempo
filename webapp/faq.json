@@ -1,16 +1,241 @@
 [
- {"id":"find-status","q":"How do I find the status of an invoice or payment?","keys":"find look up check status invoice payment where paid bill track","steps":["Open Inbox and find the email, or type the invoice number here in Help.","Read the verdict at the top: it says Paid, Scheduled, Approved or Waiting for approval, with the record it came from.","If a reply is drafted, check it against the proof panel, then press Approve.","Send the approved reply from the real AP mailbox. This tool never sends."]},
- {"id":"bank-change","q":"A vendor asked to change their bank details. What do I do?","keys":"bank account routing change update new details wire ach remit fraud","steps":["Do not reply to the email and do not use any details in it.","The tool flags it as possible fraud and writes a note for a person instead of a reply.","Call the vendor on the phone number already on file, never one from the email.","Follow Orchestra's vendor bank-change procedure with the AP lead."]},
- {"id":"no-date","q":"Why can't we give the vendor a payment date?","keys":"date when will pay no cannot give estimate eta pending approval","steps":["A date exists only once the invoice is in a scheduled payment run.","If it is still waiting for approval, the reply says so and gives no date.","If it is approved but not in a run yet, the reply gives the standard window of 5 to 10 business days.","Never type a date yourself; the checker blocks dates that are not in the records."]},
- {"id":"approve-work","q":"How do I see what I need to approve?","keys":"approve approval my pending work waiting queue reminder what do i need","steps":["Open My approvals. Your list shows each invoice, how long it has waited and whether it is past due.","Open an invoice to see its tracking, its details and any emails the vendor has sent about it.","Press Approve. The invoice moves to Approved for the vendor and for Accounts Payable straight away.","You also get one reminder a day listing what is still waiting."]},
- {"id":"reminders","q":"How do the daily reminders work?","keys":"daily reminder digest nudge email every day schedule automation","steps":["Once a day the tool builds one summary per approver with everything waiting on them.","The summary lists the most overdue invoices first.","Summaries go to the Outbox as drafts for a person to send.","Approvers with nothing waiting get no reminder."]},
- {"id":"vendor-notify","q":"How do vendors get updates without emailing us?","keys":"vendor notification notify update sign up subscribe alert automatic track stage","steps":["Vendors sign in on the vendor page with their email on file.","They see only their own invoices and where each one stands.","They can switch on updates for each stage: received, approved, scheduled, sent, paid.","When an invoice changes stage, a notice is drafted from the records and placed in the Outbox."]},
- {"id":"new-invoice","q":"What happens when a new invoice arrives?","keys":"new invoice arrives received just came in alert right away immediately","steps":["The tool spots invoices it has not seen before.","It drafts an alert to the approver with a link to the report on this site.","If the vendor asked for updates, it also drafts a 'we received it' notice.","Both drafts wait in the Outbox."]},
- {"id":"unknown-sender","q":"The email is from someone we don't recognise. Can I answer?","keys":"unknown sender not recognised unauthorized personal gmail who stranger third party","steps":["No. Invoice details go only to a contact on file for that vendor.","The tool writes a note asking a person to confirm who they are.","Verify through the vendor's contact on file before sharing anything."]},
- {"id":"threat","q":"A vendor is angry or threatening legal action. What now?","keys":"angry threat legal lawyer collections suspend escalate urgent executive cc complaint","steps":["The tool marks it Priority and drafts a short holding reply with the next update date.","It makes no promises and gives no date that is not in the records.","Tell the AP lead the same day."]},
- {"id":"early-latefee","q":"A vendor wants early payment or is charging a late fee.","keys":"early payment expedite rush late fee interest penalty outside run","steps":["These need a decision by a person, so no reply is sent automatically.","The tool writes an internal note with the invoice status.","The AP lead decides and replies."]},
- {"id":"returned","q":"A payment was returned or the vendor says they never received it.","keys":"returned bounced not received missing never got failed payment","steps":["The tool does not tell the vendor it was paid.","It writes an internal note with the payment record so a person can investigate.","A person contacts the vendor after checking with treasury."]},
- {"id":"ai-role","q":"What does the AI actually do here?","keys":"ai gemini model what does it do trust safe hallucinate decide","steps":["The AI only reads the wording of an email and suggests flags.","Each flag must quote the exact words from the email, or it is thrown away.","Code looks up the records and decides. The AI never writes a fact.","A person approves every reply."]},
- {"id":"wrong-draft","q":"The draft reply looks wrong. What do I do?","keys":"draft wrong mistake incorrect reject edit fix bad reply","steps":["Press Needs edits or Reject. Your choice is logged.","Check the proof panel to see which record the draft used.","Write the reply yourself from the finance system.","Tell the tech analysts so the case can be added to the tests."]},
- {"id":"not-ap","q":"The email is not about a vendor payment (payroll, a client paying us, spam).","keys":"payroll hr salary client paying us receivable ar spam newsletter misrouted wrong team automated","steps":["The tool writes no reply to the sender.","Payroll questions go to HR, client payments go to Accounts Receivable.","Automated notices and thank-you emails are closed with no reply."]}
+ {
+  "id": "find-status",
+  "q": "How do I find the status of an invoice or payment?",
+  "keys": "find look up check status invoice payment where paid bill track",
+  "steps": [
+   "Open Inbox and find the email, or type the invoice number here in Help.",
+   "Read the verdict at the top: it says Paid, Scheduled, Approved or Waiting for approval, with the record it came from.",
+   "If a reply is drafted, check it against the proof panel, then press Approve.",
+   "Send the approved reply from the real AP mailbox. This tool never sends."
+  ]
+ },
+ {
+  "id": "bank-change",
+  "q": "A vendor asked to change their bank details. What do I do?",
+  "keys": "bank account routing change update new details wire ach remit fraud",
+  "steps": [
+   "Do not reply to the email and do not use any details in it.",
+   "The tool flags it as possible fraud and writes a note for a person instead of a reply.",
+   "Call the vendor on the phone number already on file, never one from the email.",
+   "Follow Orchestra's vendor bank-change procedure with the AP lead."
+  ]
+ },
+ {
+  "id": "no-date",
+  "q": "Why can't we give the vendor a payment date?",
+  "keys": "date when will pay no cannot give estimate eta pending approval",
+  "steps": [
+   "A date exists only once the invoice is in a scheduled payment run.",
+   "If it is still waiting for approval, the reply says so and gives no date.",
+   "If it is approved but not in a run yet, the reply gives the standard window of 5 to 10 business days.",
+   "Never type a date yourself; the checker blocks dates that are not in the records."
+  ]
+ },
+ {
+  "id": "approve-work",
+  "q": "How do I see what I need to approve?",
+  "keys": "approve approval my pending work waiting queue reminder what do i need",
+  "steps": [
+   "Open My approvals. Your list shows each invoice, how long it has waited and whether it is past due.",
+   "Open an invoice to see its tracking, its details and any emails the vendor has sent about it.",
+   "Press Approve. The invoice moves to Approved for the vendor and for Accounts Payable straight away.",
+   "You also get one reminder a day listing what is still waiting."
+  ]
+ },
+ {
+  "id": "reminders",
+  "q": "How do the daily reminders work?",
+  "keys": "daily reminder digest nudge email every day schedule automation",
+  "steps": [
+   "Once a day the tool builds one summary per approver with everything waiting on them.",
+   "The summary lists the most overdue invoices first.",
+   "Summaries go to the Outbox as drafts for a person to send.",
+   "Approvers with nothing waiting get no reminder."
+  ]
+ },
+ {
+  "id": "vendor-notify",
+  "q": "How do vendors get updates without emailing us?",
+  "keys": "vendor notification notify update sign up subscribe alert automatic track stage",
+  "steps": [
+   "Vendors sign in on the vendor page with their email on file.",
+   "They see only their own invoices and where each one stands.",
+   "They can switch on updates for each stage: received, approved, scheduled, sent, paid.",
+   "When an invoice changes stage, a notice is drafted from the records and placed in the Outbox."
+  ]
+ },
+ {
+  "id": "new-invoice",
+  "q": "What happens when a new invoice arrives?",
+  "keys": "new invoice arrives received just came in alert right away immediately",
+  "steps": [
+   "The tool spots invoices it has not seen before.",
+   "It drafts an alert to the approver with a link to the report on this site.",
+   "If the vendor asked for updates, it also drafts a 'we received it' notice.",
+   "Both drafts wait in the Outbox."
+  ]
+ },
+ {
+  "id": "unknown-sender",
+  "q": "The email is from someone we don't recognise. Can I answer?",
+  "keys": "unknown sender not recognised unauthorized personal gmail who stranger third party",
+  "steps": [
+   "No. Invoice details go only to a contact on file for that vendor.",
+   "The tool writes a note asking a person to confirm who they are.",
+   "Verify through the vendor's contact on file before sharing anything."
+  ]
+ },
+ {
+  "id": "threat",
+  "q": "A vendor is angry or threatening legal action. What now?",
+  "keys": "angry threat legal lawyer collections suspend escalate urgent executive cc complaint",
+  "steps": [
+   "The tool marks it Priority and drafts a short holding reply with the next update date.",
+   "It makes no promises and gives no date that is not in the records.",
+   "Tell the AP lead the same day."
+  ]
+ },
+ {
+  "id": "early-latefee",
+  "q": "A vendor wants early payment or is charging a late fee.",
+  "keys": "early payment expedite rush late fee interest penalty outside run",
+  "steps": [
+   "These need a decision by a person, so no reply is sent automatically.",
+   "The tool writes an internal note with the invoice status.",
+   "The AP lead decides and replies."
+  ]
+ },
+ {
+  "id": "returned",
+  "q": "A payment was returned or the vendor says they never received it.",
+  "keys": "returned bounced not received missing never got failed payment",
+  "steps": [
+   "The tool does not tell the vendor it was paid.",
+   "It writes an internal note with the payment record so a person can investigate.",
+   "A person contacts the vendor after checking with treasury."
+  ]
+ },
+ {
+  "id": "ai-role",
+  "q": "What does the AI actually do here?",
+  "keys": "ai gemini model what does it do trust safe hallucinate decide",
+  "steps": [
+   "The AI only reads the wording of an email and suggests flags.",
+   "Each flag must quote the exact words from the email, or it is thrown away.",
+   "Code looks up the records and decides. The AI never writes a fact.",
+   "A person approves every reply."
+  ]
+ },
+ {
+  "id": "wrong-draft",
+  "q": "The draft reply looks wrong. What do I do?",
+  "keys": "draft wrong mistake incorrect reject edit fix bad reply",
+  "steps": [
+   "Press Needs edits or Reject. Your choice is logged.",
+   "Check the proof panel to see which record the draft used.",
+   "Write the reply yourself from the finance system.",
+   "Tell the tech analysts so the case can be added to the tests."
+  ]
+ },
+ {
+  "id": "not-ap",
+  "q": "The email is not about a vendor payment (payroll, a client paying us, spam).",
+  "keys": "payroll hr salary client paying us receivable ar spam newsletter misrouted wrong team automated",
+  "steps": [
+   "The tool writes no reply to the sender.",
+   "Payroll questions go to HR, client payments go to Accounts Receivable.",
+   "Automated notices and thank-you emails are closed with no reply."
+  ]
+ },
+ {
+  "aud": "vendor",
+  "id": "v-when",
+  "q": "When will I be paid?",
+  "keys": "when paid payment date pay money how long wait",
+  "steps": [
+   "Open the invoice. If it says Scheduled, the payment date is shown.",
+   "If it says Approved, it is normally paid within 5 to 10 business days.",
+   "If it says Waiting for approval, there is no date yet. We never guess one."
+  ]
+ },
+ {
+  "aud": "vendor",
+  "id": "v-stages",
+  "q": "What do the stages mean?",
+  "keys": "stage stages mean received approved scheduled sent paid status waiting tracker",
+  "steps": [
+   "Received: we have your invoice and it is waiting for approval.",
+   "Approved: it is cleared for payment.",
+   "Scheduled: it is in a payment run with a date.",
+   "Sent: the payment has left our bank.",
+   "Paid: the payment has settled."
+  ]
+ },
+ {
+  "aud": "vendor",
+  "id": "v-updates",
+  "q": "How do I get email updates?",
+  "keys": "email update updates notify notification sign up subscribe alert turn on",
+  "steps": [
+   "Scroll to Email updates at the bottom of your invoices page.",
+   "Switch on the stages you care about.",
+   "You get one short update when an invoice reaches that stage."
+  ]
+ },
+ {
+  "aud": "vendor",
+  "id": "v-missing",
+  "q": "I can't find my invoice.",
+  "keys": "find missing invoice not there cannot see search lost",
+  "steps": [
+   "Use the search box and type the invoice number exactly as it is on your invoice.",
+   "Check the All filter, in case it is already paid.",
+   "If it is still missing, reply to Accounts Payable with a copy of the invoice (PDF)."
+  ]
+ },
+ {
+  "aud": "vendor",
+  "id": "v-notreceived",
+  "q": "It says Paid but I have not received the money.",
+  "keys": "paid not received missing money never arrived bank where",
+  "steps": [
+   "Open the invoice and note the payment date, method and reference.",
+   "Give that reference to your bank; payments can take a few days to show.",
+   "If it still has not arrived, contact Accounts Payable and a person will trace it."
+  ]
+ },
+ {
+  "aud": "vendor",
+  "id": "v-bank",
+  "q": "How do I change my bank details?",
+  "keys": "bank account details change update routing new",
+  "steps": [
+   "Bank details are never changed through this site or by email.",
+   "Contact your usual Orchestra contact by phone, using a number you already have.",
+   "Orchestra will confirm the change with you through its verification process."
+  ]
+ },
+ {
+  "aud": "vendor",
+  "id": "v-who",
+  "q": "Who can see my invoices?",
+  "keys": "who see privacy private other vendors access secure",
+  "steps": [
+   "Only you and Orchestra's Accounts Payable team.",
+   "Other vendors cannot see your invoices.",
+   "You never see amounts, approver names or bank details for anyone else."
+  ]
+ },
+ {
+  "aud": "vendor",
+  "id": "v-tempo",
+  "q": "What is Tempo?",
+  "keys": "what is tempo this site for why about",
+  "steps": [
+   "Tempo shows where each of your invoices stands with Orchestra.",
+   "It replaces emailing to ask where your payment is.",
+   "Every status comes straight from Orchestra's payment records."
+  ]
+ }
 ]
