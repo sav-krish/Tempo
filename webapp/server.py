@@ -111,7 +111,8 @@ def detail(tid):
     ck, tl = checks(t, o, val)
     return {"verdict": verdict(o), "checks": ck, "timeline": tl, "steps": A.STAGES, **ticket_row(t), "email": email, "cc": [(P.users.get(i) or {}).get("email") for i in t.get("email_cc_ids", [])], "text": o["text"], "recipient": o["recipient"],
             "evidence": evidence(o), "validator": next(a["validator"] for a in AUDIT if a["ticket_id"] == tid), "matches_key": match(tid),
-            "signals": {k: v for k, v in sig.items() if v}, "decision_record": DECISIONS.get(tid)}
+            "signals": {k: v for k, v in sig.items() if v}, "decision_record": DECISIONS.get(tid), "owner": owners().get(tid),
+            "docs": doc_status(E.build_ctx(t, P).vendor_from_sender) if DOC.is_doc_email(t["subject"] + " " + " ".join(c["body"] for c in t["comments"])) and E.build_ctx(t, P).vendor_from_sender else None}
 
 
 def live(body):
@@ -605,7 +606,7 @@ def lookup(q):
     for vid in vids[:5]:
         v = P.vendor_by_id[vid]; mine = [b for b in P.bills if b["entity"] == vid]
         cnt = C.Counter((A.KEYS[s] if s is not None else "review") for s in (A.stage_of(b, P) for b in mine))
-        vendors.append({"id": vid, "name": v["companyName"], "contacts": sorted(k for k, x in P.contact_vendor.items() if x == vid), "terms": v.get("terms") or "", "total": len(mine), "counts": cnt,
+        vendors.append({"docs": doc_status(vid), "id": vid, "name": v["companyName"], "contacts": sorted(k for k, x in P.contact_vendor.items() if x == vid), "terms": v.get("terms") or "", "total": len(mine), "counts": cnt,
                         "open": [{"id": b["internalId"], "invoice": b["tranId"], "status": b["status"], "step": A.stage_of(b, P), "due": E.fdate(b["dueDate"]), "amount": float(b["userTotal"])}
                                  for b in sorted(mine, key=lambda b: b["tranDate"], reverse=True) if A.stage_of(b, P) != 4][:30]})
     bills = sorted(hits.values(), key=lambda b: b["tranDate"], reverse=True)[:8]
@@ -715,6 +716,7 @@ def apply_sync(records, tickets, source):
                 b = P.bill_by_id.get(bid)
                 if b and b["approvalStatus"] != "Approved": ORIG.pop(bid, None); set_approved(bid, True)
             recompute()
+        for tid in fresh: file_attachments(TK[tid])
         auto = auto_answer(fresh)
     return {"records": n, "new_tickets": added, "updated_tickets": updated, "answered": auto}
 
@@ -949,6 +951,45 @@ def slack_command(raw, headers):
     return 200, {"response_type": "ephemeral", "text": f"*{b['invoice']}* · {b['vendor']} · {stage}\n{b['line'] or 'A person needs to check the records.'}" + (f"\nWaiting on {b['approver']}." if b["step"] == 0 else "")}
 
 
+# ----------------------------------------------------------------------------- documents vendors must have on file before they can be paid
+import documents as DOC
+DOCS = DOC.Store(A.STATE_DIR)
+
+
+def doc_status(vid):
+    v = P.vendor_by_id.get(str(vid)) or {}
+    return {**DOCS.checklist(vid, v.get("isPerson") == "T"), "vendor": v.get("companyName", ""), "vendor_id": str(vid)}
+
+
+def vendor_docs(body, who):
+    vid = vendor_id(body, who)
+    if not vid: return {"ok": False, "message": "Please sign in again."}
+    if body.get("profile"): DOCS.set_profile(vid, body["profile"])
+    return {"ok": True, **doc_status(vid)}
+
+
+def doc_request(body, who):
+    """Finance asks a vendor for everything missing, in one message. Delivered like any approved reply."""
+    vid = str(body.get("vendor") or "")
+    if not who or who["role"] != "ap" or vid not in P.vendor_by_id: return {"ok": False}
+    st = doc_status(vid); v = P.vendor_by_id[vid]
+    if not st["missing"] and not st["needs_profile"]: return {"ok": False, "message": "Nothing is missing."}
+    d = {"id": uuid.uuid4().hex[:12], "ticket_id": body.get("ticket_id"), "vendor": vid, "to": v["remittanceEmail"], "subject": "Documents we need to pay you",
+         "text": DOC.request_text(v["companyName"], st["missing"], A.SITE, st["needs_profile"]), "source": "standard", "by": who.get("name") or "Reviewer", "at": _now(), "status": "Approved, ready to send", "kind": "documents"}
+    APPROVED_REPLIES.append(d); save_outbox()
+    return {"ok": True, **send_message(d["id"], who)}
+
+
+def file_attachments(t):
+    """W-9s and bank letters that arrive attached to an email are filed against the vendor for AP to review."""
+    c = E.build_ctx(t, P); vid = c.vendor_from_sender
+    if not vid: return
+    for cm in t.get("comments") or []:
+        for a in cm.get("attachments") or []:
+            kind = DOC.guess_type(a.get("file_name"))
+            if kind and a.get("url"): DOCS.note_email_attachment(vid, kind, a["file_name"], a["url"], c.sender)
+
+
 def approved_queue():
     return {"items": sorted(({"bill": v["row"]["bill"], "vendor": v["row"]["vendor"], "amount": v["row"]["amount"], "by": v["name"], "at": v["at"][:16].replace("T", " ")} for v in APPROVED.values()), key=lambda x: x["at"], reverse=True)}
 
@@ -1171,6 +1212,17 @@ class H(BaseHTTPRequestHandler):
                 return self.send(200, data, TYPES.get(os.path.splitext(f)[1], "application/octet-stream"), cache=p.startswith(("/fonts/", "/brand/")) or "v=" in self.path)
         if p == "/favicon.ico": return self.send(200, open(os.path.join(ROOT, "webapp", "brand", "logo.png"), "rb").read(), "image/png", cache=True)
         if p == "/api/connections": return self.send(200, connections())
+        if p.startswith("/api/docs/file/"):
+            d = next((x for x in DOCS.items if x["id"] == p.rsplit("/", 1)[1] and x.get("source") == "upload"), None)
+            if not d or not os.path.exists(DOCS.path(d)): return self.send(404, {"error": "not found"})
+            self.send_response(200); self.send_header("Content-Type", DOC.TYPES.get(d["ext"], "application/octet-stream")); self.send_header("Content-Length", str(d["size"]))
+            safe = re.sub(r"[^\w. -]", "_", d["name"]); self.send_header("Content-Disposition", 'attachment; filename="' + safe + '"'); self.send_header("X-Content-Type-Options", "nosniff"); self.send_header("Cache-Control", "no-store"); self.end_headers()
+            with open(DOCS.path(d), "rb") as fh:
+                while True:
+                    b = fh.read(1 << 20)
+                    if not b: break
+                    self.wfile.write(b)
+            return
         if p == "/api/threads": return self.send(200, thread_list(w))
         if p.startswith("/api/threads/"):
             d = thread_get(p.rsplit("/", 1)[1], w)
@@ -1214,6 +1266,12 @@ class H(BaseHTTPRequestHandler):
             if self.path == "/api/sync/push": return self.send(*sync_push(body, self.headers.get("X-Tempo-Key")))
             if self.path == "/api/sync/now": return self.send(200, {"ok": True, "result": sync_all(), **connections()})
             if self.path == "/api/settings": return self.send(200, save_settings(body, w))
+            if self.path == "/api/vendor/docs": return self.send(200, vendor_docs(body, w))
+            if self.path == "/api/docs/request": return self.send(200, doc_request(body, w))
+            if self.path == "/api/docs/review":
+                if not w or w["role"] != "ap": return self.send(403, {"ok": False})
+                d = DOCS.review(body.get("id"), bool(body.get("ok")), w.get("name"), body.get("note"))
+                return self.send(200, {"ok": bool(d), **(doc_status(d["vendor"]) if d else {})})
             if self.path == "/api/threads/new": return self.send(200, thread_new(body, w))
             if self.path == "/api/threads/post": return self.send(200, thread_act(body, w))
             if self.path == "/api/owner": return self.send(200, set_owner(body, w))
@@ -1252,6 +1310,19 @@ class H(BaseHTTPRequestHandler):
         except Exception as e:
             return self.send(400, {"error": str(e)})
         self.send(404, {"error": "not found"})
+
+    def do_PUT(self):
+        """Document upload: the body is the file itself, streamed to disk. /api/vendor/doc?type=w9&name=file.pdf"""
+        if self.locked(): return
+        q = dict(urllib.parse.parse_qsl(self.path.split("?", 1)[1] if "?" in self.path else ""))
+        if self.path.split("?")[0] != "/api/vendor/doc": return self.send(404, {"error": "not found"})
+        vid = vendor_id(q, self.who())
+        if not vid: return self.send(403, {"ok": False, "message": "Please sign in again."})
+        if q.get("type") not in {r["id"] for r in DOC.rules()}: return self.send(400, {"ok": False, "message": "Unknown document type."})
+        n = int(self.headers.get("Content-Length", 0) or 0)
+        if n > DOC.MAX_BYTES: self.close_connection = True; return self.send(413, {"ok": False, "message": "Files can be up to 50 MB."})
+        d, err = DOCS.save_stream(vid, q["type"], q.get("name", ""), self.rfile, n, (self.who() or {}).get("email") or "vendor")
+        return self.send(200 if d else 400, {"ok": bool(d), "message": err, **(doc_status(vid) if d else {})})
 
     def log_message(self, *a): pass
 
