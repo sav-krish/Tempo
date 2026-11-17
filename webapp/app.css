@@ -102,3 +102,18 @@ tr.ok td{color:var(--ink2)}tr.ok td b{text-decoration:line-through;text-decorati
 @media(prefers-reduced-motion:reduce){.rise,.reveal{opacity:1;transform:none}}
 
 a.lnk{color:var(--ink);text-decoration:none;border-bottom:1.5px solid var(--line);transition:border-color .2s}a.lnk:hover{border-color:var(--brand)}
+/* --- v6: soft aura on both sides of the landing page (Orchestra greens), slow and quiet */
+.aura{position:fixed;inset:0;z-index:-1;overflow:hidden;pointer-events:none;opacity:0;animation:fade 1.6s .2s forwards}
+.aura b{position:absolute;border-radius:50%;filter:blur(64px);will-change:transform}
+.aura .l1{left:-16vw;top:6vh;width:42vw;height:62vh;background:#cdeeb4;opacity:.75;animation:drift1 19s ease-in-out infinite alternate}
+.aura .l2{left:-10vw;top:46vh;width:30vw;height:46vh;background:#7fa35a;opacity:.26;animation:drift2 23s ease-in-out infinite alternate}
+.aura .r1{right:-16vw;top:22vh;width:42vw;height:64vh;background:#cdeeb4;opacity:.75;animation:drift2 21s ease-in-out infinite alternate}
+.aura .r2{right:-9vw;top:-6vh;width:28vw;height:44vh;background:#7fa35a;opacity:.24;animation:drift1 25s ease-in-out infinite alternate}
+.aura i{position:absolute;top:50%;width:70vh;height:70vh;margin-top:-35vh;border-radius:50%;border:1.5px solid rgba(38,51,15,.16);opacity:0;animation:ring 12s linear infinite}
+.aura i.a{left:-35vh}.aura i.b{right:-35vh}.aura i:nth-of-type(3),.aura i:nth-of-type(4){animation-delay:4s}.aura i:nth-of-type(5),.aura i:nth-of-type(6){animation-delay:8s}
+.aura::after{content:"";position:absolute;inset:0;background:radial-gradient(ellipse 46% 78% at 50% 46%,var(--bg) 52%,transparent 100%)}
+@keyframes drift1{from{transform:translate3d(0,0,0) scale(1)}to{transform:translate3d(5vw,7vh,0) scale(1.14)}}
+@keyframes drift2{from{transform:translate3d(0,0,0) scale(1.08)}to{transform:translate3d(-4vw,-8vh,0) scale(.94)}}
+@keyframes ring{0%{transform:scale(.55);opacity:0}18%{opacity:1}100%{transform:scale(1.9);opacity:0}}
+@media(max-width:820px){.aura{opacity:.6}.aura i{display:none}}
+@media(prefers-reduced-motion:reduce){.aura{opacity:1}.aura i{display:none}}
