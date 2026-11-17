@@ -10,7 +10,7 @@ import payment_status_copilot as E
 import redteam as R
 import score as S
 import automations as A
-import hashlib, hmac, base64, secrets
+import hashlib, hmac, base64, secrets, gzip, threading
 
 P = E.Pack(tickets_file=os.environ.get("TICKETS_FILE"))
 RESULTS, AUDIT = E.run(P.tickets, P)
@@ -87,7 +87,7 @@ def live(body):
 
 
 def radar():
-    rows = A.pending_rows(P); groups = A.approver_digests(P)
+    rows = A.pending_rows(P); groups = memo("digests", lambda: A.approver_digests(P))
     top5 = sum(g["count"] for g in groups[:5])
     return {"total": len(rows), "amount": round(sum(r["amount"] for r in rows)), "median_age": st.median(r["age"] for r in rows), "over14": sum(r["age"] > 14 for r in rows),
             "past_due": sum(1 for r in rows if r["past_due"]), "past_due_amount": round(sum(r["amount"] for r in rows if r["past_due"])), "top5_share": round(top5 / len(rows), 3), "groups": groups}
@@ -153,7 +153,8 @@ _rt = {}
 def redteam():
     if "r" not in _rt:
         TA, UA, KA = R.build_A(); TB, UB, KB = R.build_B()
-        _rt["r"] = {"adversarial": R.evaluate(TA, UA, KA), "synthetic": R.evaluate(TB, UB, KB), "safeguards": R.part_C_quiet()}
+        slim = lambda d: {k: v for k, v in d.items() if k != "rows"}
+        _rt["r"] = {"adversarial": slim(R.evaluate(TA, UA, KA)), "synthetic": slim(R.evaluate(TB, UB, KB)), "safeguards": R.part_C_quiet()}
     return _rt["r"]
 
 
@@ -189,9 +190,9 @@ def portal(body):
         return {"ok": False, "kind": "not_found", "message": f"We could not find invoice {inv} under your account. Check the number on the invoice PDF, or reply to AP and a person will look."}
     b = mine[0]; state, rec, ev = E.bill_state(b, P)
     line, _, _ = E.line_for(b, P)
-    step = {"pending": 0, "approved_no_run": 1, "scheduled": 2, "released": 3, "paid": 3}.get(state)
+    step = A.stage_of(b, P)
     msg = {"returned": "This payment needs a person at Accounts Payable to look at it. We have flagged it.", "conflict": "We are double-checking our records on this invoice. A person at Accounts Payable will follow up."}.get(state)
-    return {"ok": True, "invoice": b["tranId"], "vendor": b["entityName"], "state": state, "step": step, "steps": STEPS, "line": line or msg,
+    return {"ok": True, "invoice": b["tranId"], "vendor": b["entityName"], "state": state, "step": step, "steps": A.STAGES, "line": line or msg,
             "needs_person": state in ("returned", "conflict"), "window": E.WINDOW if state == "approved_no_run" else None,
             "no_date_note": "We never guess a payment date. A date appears here only once it is in a scheduled run." if state in ("pending", "approved_no_run") else None}
 
@@ -230,16 +231,20 @@ def vendor_login(body):
 
 
 def vendor_invoices(body):
-    """Vendor view: ONLY this vendor's invoices, and only stage + the fact-checked status line. No approver, no amounts, no bank details, no other vendors."""
+    """Vendor view: ONLY this vendor's invoices: stage, the dates from the records, and the fact-checked status line.
+    No approver, no amounts, no bank details, no other vendors."""
     vid = vid_of(body.get("token"))
     if not vid: return {"ok": False, "message": "Please sign in again."}
-    rows = []
+    rows, counts = [], {k: 0 for k in A.KEYS + ["review"]}
     for b in P.bills:
         if b["entity"] != vid: continue
-        s = A.stage_of(b, P); line, _, _ = E.line_for(b, P)
-        rows.append({"invoice": b["tranId"], "date": E.fdate(b["tranDate"]), "sort": b["tranDate"], "step": s, "line": line or "A person at Accounts Payable is looking at this invoice and will follow up."})
+        s = A.stage_of(b, P); line, _, _ = E.line_for(b, P); kd = A.key_date(b, P)
+        status = A.KEYS[s] if s is not None else "review"; counts[status] += 1
+        rows.append({"invoice": b["tranId"], "date": E.fdate(b["tranDate"]), "due": E.fdate(b["dueDate"]), "sort": b["tranDate"], "step": s, "status": status,
+                     "key_label": kd[0] if kd else None, "key_date": kd[1] if kd else None, "line": line or "A person at Accounts Payable is looking at this invoice and will follow up."})
     rows.sort(key=lambda r: (r["step"] if r["step"] is not None else -1, r["sort"]))
-    return {"ok": True, "vendor": P.vendor_by_id[vid]["companyName"], "steps": A.STAGES, "invoices": rows, "prefs": A.load_prefs().get(vid, []), "events": A.EVENTS}
+    return {"ok": True, "vendor": P.vendor_by_id[vid]["companyName"], "steps": A.STAGES, "keys": A.KEYS, "invoices": rows, "counts": counts, "total": len(rows),
+            "as_of": E.fdate(E.SNAPSHOT.isoformat()), "prefs": A.load_prefs().get(vid, []), "events": A.EVENTS}
 
 
 def vendor_prefs(body):
@@ -249,19 +254,36 @@ def vendor_prefs(body):
 
 
 def automations():
-    d = A.approver_digests(P); demo = A.demo_events(P)
+    d, demo = memo("digests", lambda: A.approver_digests(P)), memo("demo", lambda: A.demo_events(P))
     return {"reminders": [{k: g[k] for k in ("approver", "email", "count", "past_due", "subject", "text")} for g in d], "demo": demo, "signups": sum(1 for v in A.load_prefs().values() if v), "site": A.SITE}
 
 
-VENDOR_OK = re.compile(r"^/($|vendor$|art\.js$|app\.css$|theme\.css$|brand/|fonts/|api/vendor/)")
+VENDOR_OK = re.compile(r"^/($|vendor$|favicon\.ico$|art\.js$|app\.css$|theme\.css$|brand/|fonts/|api/vendor/)")
 PAGES = {"/": "landing.html", "/team": "index.html", "/vendor": "vendor.html"}
 TYPES = {".js": "text/javascript", ".css": "text/css", ".png": "image/png", ".svg": "image/svg+xml", ".woff2": "font/woff2", ".html": "text/html; charset=utf-8"}
 
 
+_memo = {}
+def memo(name, fn):
+    if name not in _memo: _memo[name] = fn()
+    return _memo[name]
+def warm():
+    for n, f in (("radar", radar), ("proactive", proactive), ("directory", directory), ("redteam", redteam)):
+        try: memo(n, f)
+        except Exception: pass
+threading.Thread(target=warm, daemon=True).start()
+
+
 class H(BaseHTTPRequestHandler):
-    def send(self, code, obj, ctype="application/json"):
-        b = obj if isinstance(obj, bytes) else json.dumps(obj).encode()
-        self.send_response(code); self.send_header("Content-Type", ctype); self.send_header("X-Content-Type-Options", "nosniff")
+    protocol_version = "HTTP/1.1"          # keep-alive: no new connection per click
+
+    def send(self, code, obj, ctype="application/json", cache=False):
+        b = obj if isinstance(obj, bytes) else json.dumps(obj, separators=(",", ":")).encode()
+        gz = len(b) > 1200 and "gzip" in self.headers.get("Accept-Encoding", "") and not ctype.startswith(("image/", "font/"))
+        if gz: b = gzip.compress(b, 5)
+        self.send_response(code); self.send_header("Content-Type", ctype); self.send_header("Content-Length", str(len(b))); self.send_header("X-Content-Type-Options", "nosniff")
+        if gz: self.send_header("Content-Encoding", "gzip")
+        self.send_header("Cache-Control", "private, max-age=86400" if cache else "no-store")      # fonts, logo, css, js are reused; data is always fresh
         self.send_header("Content-Security-Policy", "default-src 'self'; style-src 'unsafe-inline' 'self'; script-src 'unsafe-inline' 'self'; img-src 'self' data:"); self.end_headers(); self.wfile.write(b)
 
     def locked(self):
@@ -275,7 +297,7 @@ class H(BaseHTTPRequestHandler):
         if vend and hmac.compare_digest(got, vend):
             if VENDOR_OK.match(self.path.split("?")[0]): return False
             self.send(403, b"<h1>Team sign-in needed</h1><p>This area is for Orchestra employees. <a href='/vendor'>Go to the vendor page</a>.</p>", "text/html; charset=utf-8"); return True
-        self.send_response(401); self.send_header("WWW-Authenticate", 'Basic realm="Orchestra payment status"'); self.end_headers(); return True
+        self.send_response(401); self.send_header("WWW-Authenticate", 'Basic realm="Orchestra payment status"'); self.send_header("Content-Length", "0"); self.end_headers(); return True
 
     def do_GET(self):
         if self.locked(): return
@@ -283,21 +305,22 @@ class H(BaseHTTPRequestHandler):
         if p in PAGES: return self.send(200, open(os.path.join(ROOT, "webapp", PAGES[p]), "rb").read(), "text/html; charset=utf-8")
         if p in ("/app.css", "/art.js") or p.startswith("/fonts/") or p.startswith("/brand/"):
             f = os.path.join(ROOT, "webapp", *([os.path.basename(p)] if p in ("/app.css", "/art.js") else [p.split("/")[1], os.path.basename(p)]))
-            if os.path.isfile(f): return self.send(200, open(f, "rb").read(), TYPES.get(os.path.splitext(f)[1], "application/octet-stream"))
+            if os.path.isfile(f): return self.send(200, open(f, "rb").read(), TYPES.get(os.path.splitext(f)[1], "application/octet-stream"), cache=p.startswith(("/fonts/", "/brand/")))
+        if p == "/favicon.ico": return self.send(200, open(os.path.join(ROOT, "webapp", "brand", "logo.png"), "rb").read(), "image/png", cache=True)
         if p == "/api/automations": return self.send(200, automations())
         if p == "/api/tickets": return self.send(200, {"tickets": [ticket_row(t) for t in P.tickets], "stats": decisions_stats(), "has_key": bool(KEY),
                                                       "key_pct": round(100 * sum(1 for t in P.tickets if match(t["id"])) / len(P.tickets), 1) if KEY else None})
         m = re.fullmatch(r"/api/ticket/(\d+)", p)
         if m and int(m.group(1)) in TK: return self.send(200, detail(int(m.group(1))))
         if p == "/api/status": return self.send(200, ai_status())
-        if p == "/api/directory": return self.send(200, directory())
+        if p == "/api/directory": return self.send(200, memo("directory", directory))
         if p == "/theme.css": return self.send(200, open(os.path.join(ROOT, "webapp", "theme.css"), "rb").read(), "text/css")
         if p.startswith("/brand/"):
             f = os.path.join(ROOT, "webapp", "brand", os.path.basename(p))
             if os.path.isfile(f): return self.send(200, open(f, "rb").read(), "image/svg+xml" if f.endswith(".svg") else "image/png")
-        if p == "/api/radar": return self.send(200, radar())
-        if p == "/api/proactive": return self.send(200, proactive())
-        if p == "/api/redteam": return self.send(200, redteam())
+        if p == "/api/radar": return self.send(200, memo("radar", radar))
+        if p == "/api/proactive": return self.send(200, memo("proactive", proactive))
+        if p == "/api/redteam": return self.send(200, memo("redteam", redteam))
         self.send(404, {"error": "not found"})
 
     def do_POST(self):

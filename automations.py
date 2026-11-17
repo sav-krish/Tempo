@@ -8,16 +8,26 @@ import payment_status_copilot as E
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 SITE = os.environ.get("SITE_URL", "https://nova-x-orchestra.onrender.com").rstrip("/")
-STAGES = ["Received", "Approved", "Scheduled", "Paid"]
-EVENTS = {"received": "We received your invoice", "approved": "Your invoice was approved", "scheduled": "Your invoice is scheduled for payment", "paid": "Your invoice was paid"}
+STAGES = ["Received", "Approved", "Scheduled", "Sent", "Paid"]
+EVENTS = {"received": "We received your invoice", "approved": "Your invoice was approved", "scheduled": "Your invoice is scheduled for payment", "sent": "Payment for your invoice has been sent", "paid": "Your invoice was paid"}
+KEYS = list(EVENTS)
 STATE_DIR = os.environ.get("STATE_DIR", os.path.join(ROOT, ".state"))
 PREFS_FILE = os.path.join(STATE_DIR, "notify_prefs.json")
 SNAP_FILE = os.path.join(STATE_DIR, "invoice_stages.json")
 
 
 def stage_of(b, P):
-    """0 Received, 1 Approved, 2 Scheduled, 3 Paid, None = needs a person (returned payment / conflicting records)."""
-    return {"pending": 0, "approved_no_run": 1, "scheduled": 2, "released": 3, "paid": 3}.get(E.bill_state(b, P)[0])
+    """0 Received, 1 Approved, 2 Scheduled, 3 Sent (released, not yet settled), 4 Paid (settled), None = needs a person (returned payment / conflicting records)."""
+    return {"pending": 0, "approved_no_run": 1, "scheduled": 2, "released": 3, "paid": 4}.get(E.bill_state(b, P)[0])
+
+
+def key_date(b, P):
+    """The one date that matters for this stage, straight from the record that proves it. None when there is no date to give."""
+    state, rec, _ = E.bill_state(b, P)
+    if state == "scheduled": return "Payment scheduled", E.fdate(rec["run_date"])
+    if state == "released": return "Payment sent", E.fdate(rec["custbody_released_date"] or rec["tranDate"])
+    if state == "paid": return "Paid", E.fdate(rec["tranDate"])
+    return None
 
 
 # ----------------------------------------------------------------------------- 1. daily approver reminders
@@ -93,7 +103,7 @@ def detect(P, before, prefs=None, everyone=False):
         now, was, new = stage_of(b, P), before.get(b["internalId"], "missing"), b["internalId"] not in before
         if now is None or (not new and was == now): continue
         if new and now == 0: out.append(approver_alert(b, P, waiting[E.approver_for(b, P)[0]]))
-        event = ["received", "approved", "scheduled", "paid"][now]
+        event = KEYS[now]
         if everyone or event in prefs.get(str(b["entity"]), []):
             n = vendor_notice(b, P, event)
             if n: out.append(n)
