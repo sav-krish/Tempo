@@ -1,10 +1,10 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Orchestra · Your invoices</title>
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Your invoices · Tempo</title>
 <link rel="stylesheet" href="/theme.css"><link rel="stylesheet" href="/app.css"></head><body>
-<header><div class="bar"><a class="brand" href="/"><img src="/brand/logo.png" alt="Orchestra" onerror="this.remove()"><span>Vendor payments</span></a><span id="who" class="muted" style="margin-left:auto"></span><button id="out" class="pill" hidden>Sign out</button></div></header>
+<header><div class="bar"><a class="brand" href="/"><img src="/brand/logo.png" alt="Orchestra" onerror="this.remove()"><span>Tempo</span></a><span id="who" class="muted" style="margin-left:auto"></span><button id="out" class="pill" hidden>Sign out</button></div></header>
 <main id="app" class="view" style="max-width:820px"></main>
-<footer><div><span>Orchestra Accounts Payable · payment status</span><span>You only ever see your own invoices</span></div></footer>
+<footer><div><span>Tempo · Orchestra Accounts Payable</span><span>You only ever see your own invoices</span></div></footer>
 <script src="/art.js"></script><script>
-const $=s=>document.querySelector(s);let TOKEN=null;
+const $=s=>document.querySelector(s);let TOKEN=null,ME={},AS=new URLSearchParams(location.search).get('as');
 function show(...k){const a=$('#app');a.classList.remove('view');void a.offsetWidth;a.replaceChildren(...k);a.classList.add('view');window.scrollTo(0,0)}
 function signin(msg){TOKEN=null;$('#who').textContent='';$('#out').hidden=true;
  const em=el('input',{id:'em',type:'email',autocomplete:'email',placeholder:'accounts@yourcompany.com'}),err=el('div');
@@ -14,8 +14,8 @@ function signin(msg){TOKEN=null;$('#who').textContent='';$('#out').hidden=true;
   el('div',{class:'card',style:'max-width:460px;margin:0 auto'},el('label',{for:'em',style:'margin-top:0'},'Your email on file with Orchestra'),em,el('div',{style:'margin-top:16px'},el('button',{class:'btn',style:'width:100%',onclick:go},'Continue')),err,msg&&el('div',{class:'note warn'},msg),
    el('p',{class:'muted',style:'margin:14px 0 0'},'Demo sign-in. The real version emails you a one-time link, so only you can open your invoices.')));
  const m=location.hash.match(/email=([^&]+)/);if(m){em.value=decodeURIComponent(m[1]);history.replaceState(null,'','/vendor');go()}}
-async function home(){const r=await api('/api/vendor/invoices',{token:TOKEN});if(!r.ok)return signin(r.message);
- $('#who').textContent=r.vendor;$('#out').hidden=false;$('#out').onclick=()=>signin();
+async function home(){const r=await api('/api/vendor/invoices',{token:TOKEN,as:AS});if(!r.ok)return ME.auth?(location.href='/login'):signin(r.message);
+ $('#who').textContent=r.vendor+(AS?' (staff preview)':'');$('#out').hidden=false;$('#out').onclick=()=>ME.auth?(location.href=AS?'/team':'/api/logout'):signin();if(AS)$('#out').textContent='Back to Tempo';
  const NAME={received:'Waiting for approval',approved:'Approved',scheduled:'Scheduled',sent:'Payment sent',paid:'Paid',review:'Being reviewed'},TONE={paid:'ok',sent:'ok',scheduled:'ok',review:'warn'};
  let f='open',q='';const list=el('div'),inP=i=>i.status!=='paid',n=k=>k==='all'?r.total:k==='open'?r.total-r.counts.paid:r.counts[k];
  const F=[['open','In progress'],...Object.keys(NAME).filter(k=>r.counts[k]).map(k=>[k,NAME[k]]),['all','All']];
@@ -35,5 +35,5 @@ async function home(){const r=await api('/api/vendor/invoices',{token:TOKEN});if
   el('div',{class:'grid',style:'grid-template-columns:repeat(auto-fit,minmax(118px,1fr))'},...Object.keys(NAME).filter(k=>r.counts[k]||k!=='review').map(tile)),
   el('div',{class:'row sp',style:'margin:26px 0 14px'},seg,search),list,
   el('section',{class:'cta',style:'text-align:left;margin-top:40px;padding:32px'},el('h2',{},'Never ask “where’s my payment?” again'),el('p',{style:'margin:0 0 16px;max-width:none'},'Pick the stages you care about. You get one short email when an invoice reaches them, and nothing else.'),el('div',{class:'card',style:'margin:0'},...sw,saved),el('p',{style:'margin:14px 0 0;font-size:14px;max-width:none'},'Every update is written from our payment records and checked before it goes out. We never guess a payment date.')));draw()}
-signin();
+splash();(async()=>{ME=await api('/api/me');if(ME.auth)home();else signin()})();
 </script></body></html>

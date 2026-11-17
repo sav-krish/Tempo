@@ -271,6 +271,9 @@ def load_env():
 
 
 load_env()
+# macOS Python from python.org ships without root certificates; use the system bundle instead of failing (TLS checks stay on).
+if sys.platform == "darwin" and not os.environ.get("SSL_CERT_FILE") and os.path.exists("/etc/ssl/cert.pem"):
+    os.environ["SSL_CERT_FILE"] = "/etc/ssl/cert.pem"
 GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
 
 

@@ -36,7 +36,7 @@ def pending_rows(P):
     for b in P.bills:
         if b["status"] not in ("Pending Approval", "Pending PO"): continue
         nm, em, inact = E.approver_for(b, P)
-        rows.append({"bill": b["tranId"], "vendor": b["entityName"], "amount": float(b["userTotal"]), "status": b["status"], "due": b["dueDate"],
+        rows.append({"bill": b["tranId"], "vendor": b["entityName"], "amount": float(b["userTotal"]), "status": b["status"], "due": E.fdate(b["dueDate"]),
                      "age": (snap - dt.date.fromisoformat(b["tranDate"])).days, "past_due": max((snap - dt.date.fromisoformat(b["dueDate"])).days, 0),
                      "approver": nm, "email": em, "delegate_for": inact or ""})
     return rows
@@ -155,12 +155,16 @@ def faq_match(q):
     return best
 
 
-def help_answer(q, P, ai=None):
+def help_answer(q, P, ai=None, only_approver=None):
     q = (q or "").strip()[:500]
     if not q: return {"source": "none", "answer": "Ask a question or type an invoice number."}
     t = {"id": 0, "subject": "", "comments": [], "custom_fields": []}
     cands = E.invoice_candidates(t, q, P)
     bills = {b["internalId"]: b for c in cands for b in (P.by_full.get(c, []) or (P.by_tail.get(c, []) if c.isdigit() and len(c) >= 4 else []))}
+    if only_approver:      # an employee who is not in Finance may only look up invoices that are waiting on them
+        mine = {k: b for k, b in bills.items() if stage_of(b, P) == 0 and E.approver_for(b, P)[1].lower() == only_approver}
+        if bills and not mine: return {"source": "none", "answer": "I can only show you invoices that are waiting on your approval. Ask Accounts Payable about this one."}
+        bills = mine
     if 0 < len(bills) <= 4:
         lines = []
         for b in bills.values():
