@@ -27,7 +27,7 @@ gone = next(e for e in P.employees if e["isInactive"] == "T")["email"]
 v1, v2 = P.vendors[0], P.vendors[1]
 
 a = Who(); check("no sign-in: team page redirects to /login", a.req("/team")[0] == 302); check("no sign-in: data is refused", a.req("/api/tickets")[0] == 401 and a.req("/api/vendor/invoices", {})[0] == 401)
-check("landing and sign-in pages are public", a.req("/")[0] == 200 and a.req("/login")[0] == 200)
+check("the landing page (with sign-in) is public", a.req("/")[0] == 200 and a.req("/login")[0] == 200)
 check("wrong password is refused", a.login(ap, "wrong")[0] == 401 and a.req("/api/tickets")[0] == 401)
 check("an email that is not in the records gets no access even with a valid password", Who().login("stranger@example.com")[0] == 403)
 check("an inactive employee gets no access", Who().login(gone)[0] == 403)
@@ -44,9 +44,18 @@ check("employee cannot open the vendor area or run the triage tool", e.req("/api
 h = J(e.req("/api/help", {"q": "where is " + other["bills"][0]["bill"]})[1]); check("help will not show an employee an invoice that is waiting on someone else", h["source"] == "none")
 h = J(e.req("/api/help", {"q": "where is " + digs[0]["bills"][0]["bill"]})[1]); check("help does show an employee their own pending invoice", h["source"] == "records")
 
+b1, b2 = digs[0]["bills"][0]["bill"], digs[0]["bills"][1]["bill"]
+r = J(e.req("/api/my/approve", {"bills": [b1, b2]})[1]); check("an approver can approve invoices that are waiting on them", r["changed"] == 2 and r["count"] == digs[0]["count"] - 2 and r["done"] == 2)
+r = J(e.req("/api/my/approve", {"bills": [other["bills"][0]["bill"], "NOT-REAL"]})[1]); check("an approver cannot approve an invoice that is waiting on someone else", r["changed"] == 0 and other["bills"][0]["bill"] not in S.APPROVED)
+r = J(e.req("/api/my/approve", {"bills": [b2], "undo": True})[1]); check("an approval can be taken back", r["done"] == 1 and b2 not in S.APPROVED)
+check("approving in Tempo does not change the payment records", next(b for b in P.bills if b["tranId"] == b1)["status"] in ("Pending Approval", "Pending PO"))
+q = J(f.req("/api/approved")[1]); check("Finance sees who approved what, to post it", [x["bill"] for x in q["items"]] == [b1] and q["items"][0]["by"] == digs[0]["approver"])
+check("the approved list is closed to employees outside Finance", e.req("/api/approved")[0] == 403)
+
 v = Who(); check("a vendor signs in", v.login(v1["remittanceEmail"])[0] == 200 and J(v.req("/api/me")[1])["role"] == "vendor")
 inv = J(v.req("/api/vendor/invoices", {})[1]); check("vendor sees only their own invoices", inv["vendor"] == v1["companyName"] and inv["total"] == sum(1 for b in P.bills if b["entity"] == v1["internalId"]))
 inv2 = J(v.req("/api/vendor/invoices", {"as": v2["internalId"], "token": S.vtoken(v2["internalId"])})[1]); check("vendor cannot switch to another vendor by asking", inv2["vendor"] == v1["companyName"])
+check("vendor cannot approve anything", v.req("/api/my/approve", {"bills": [b2]})[0] == 403 and b2 not in S.APPROVED)
 check("vendor cannot load any staff page or data", v.req("/team")[0] == 302 and all(v.req(p)[0] == 403 for p in ("/api/tickets", "/api/radar", "/api/my", "/api/automations")) and v.req("/api/help", {"q": "x"})[0] == 403)
 t = Who(); t.o.addheaders = [("Cookie", "tempo=" + S.make_session({"role": "ap", "id": "1", "email": ap, "name": "x", "title": "x"})[:-4] + "0000")]; check("a tampered session cookie is refused", t.req("/api/tickets")[0] == 401)
 t = Who(); t.o.addheaders = [("Cookie", "tempo=" + S.make_session({"role": "ap", "id": "1", "email": "stranger@example.com", "name": "x", "title": "x"}))]; check("a session for an email no longer in the records is refused", t.req("/api/tickets")[0] == 401)

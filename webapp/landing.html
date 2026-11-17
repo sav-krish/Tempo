@@ -1,19 +1,28 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Tempo · Orchestra invoice payment status</title>
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Tempo · Orchestra invoice payments</title>
 <link rel="stylesheet" href="/theme.css"><link rel="stylesheet" href="/app.css"></head><body>
-<header><div class="bar"><a class="brand" href="/"><img src="/brand/logo.png" alt="Orchestra" onerror="this.remove()"><span>Tempo</span></a><nav style="gap:8px"><a class="hbtn" href="/vendor" style="text-decoration:none">For vendors</a><a class="hbtn" href="/team" style="text-decoration:none;background:var(--brand);color:var(--brand-ink)">Orchestra staff</a></nav></div></header>
-<main class="view" id="app"></main>
-<footer><div><span>Tempo · Orchestra Accounts Payable</span><span><a href="/vendor">Vendors</a> · <a href="/team">Orchestra staff</a></span></div></footer>
+<main id="app" style="max-width:560px;padding-top:56px;text-align:center"></main>
+<footer><div><span>Tempo · Orchestra Accounts Payable</span><span>Nothing here is ever sent without a person</span></div></footer>
 <script src="/art.js"></script><script>
-splash();
-const block=(a,k,t,d,rev)=>el('div',{class:'block'+(rev?' rev':'')},art(a),el('div',{},el('div',{class:'k'},k),el('h3',{},t),el('p',{},d)));
-const qa=(q,a)=>el('div',{class:'card'},el('h3',{},q),el('p',{},a));
-const door=(a,t,d,items,href,l)=>el('a',{class:'card link',href,style:'text-decoration:none;color:inherit;display:block'},art(a),el('h3',{style:'font-size:22px'},t),el('p',{class:'muted',style:'font-size:15px'},d),el('ul',{class:'muted',style:'padding-left:18px;margin:0 0 18px;font-size:14px'},...items.map(i=>el('li',{},i))),el('span',{class:'btn'},l));
-document.getElementById('app').append(
- el('section',{style:'text-align:center;padding:26px 0 8px'},el('h1',{style:'font-size:48px;max-width:16ch;margin:0 auto 14px'},'Tempo tracks every Orchestra invoice payment'),el('p',{class:'sub',style:'margin:0 auto 28px'},'See where an invoice stands in seconds. No email, no waiting for a reply.'),el('div',{class:'row',style:'justify-content:center'},el('a',{class:'btn',href:'/vendor'},'Check my invoices'),el('a',{class:'btn sec',href:'/team'},'I work at Orchestra'))),
- el('section',{},el('h2',{style:'text-align:center'},'Which one are you?'),el('div',{class:'two',style:'margin-top:18px'},
-  door('track','I’m a vendor','Check your own invoices without emailing anyone.',['Only your invoices are shown','Every stage, from Received to Paid','Optional email updates at each stage'],'/vendor','Check my invoices'),
-  door('team','I work at Orchestra','The Accounts Payable workspace.',['Answer payment emails with proof','See and chase pending approvals','Reminders and vendor updates'],'/team','Open the workspace'))),
- el('section',{},el('h2',{},'How tracking works for vendors'),block('mail','Step 1','Sign in with your email on file','We match it to your company, so you only ever see your own invoices.'),block('track','Step 2','See the stage of every invoice','Each invoice shows its stage, from Received to Paid, with the date once a payment is scheduled.',1),block('bell','Step 3','Turn on updates if you want them','Choose the stages you care about and get an email when an invoice reaches them.'),el('div',{style:'margin-top:10px'},el('a',{class:'btn',href:'/vendor'},'Check my invoices'))),
- el('section',{},el('h2',{},'Common questions'),el('div',{class:'qa',style:'margin-top:16px'},qa('When will I be paid?','Once your invoice is in a scheduled payment run, the page shows that date. Before that, it tells you the stage and never guesses a date.'),qa('Who can see my invoices?','Only you and Orchestra’s Accounts Payable team. Other vendors cannot see them.'),qa('Do I have to sign up for emails?','No. Updates are optional and you choose which stages you hear about.'),qa('What if something looks wrong?','Reply to Accounts Payable and a person will look into it.'))),
- el('section',{class:'cta'},el('h2',{},'Find your invoice now'),el('p',{},'It takes about ten seconds.'),el('a',{class:'btn',href:'/vendor'},'Check my invoices')));
+const wait=splash()?1.75:0, $=s=>document.querySelector(s);
+const rise=(n,i)=>{n.classList.add('rise');n.style.animationDelay=(wait+.12*i)+'s';return n};
+const WHO={vendor:{say:'See where every one of your invoices stands.',pts:[['track','The stage of each invoice'],['records','Dates from our payment records'],['bell','Email updates, if you want them']],go:'/vendor'},
+ staff:{say:'Answer payment emails and clear your approvals.',pts:[['mail','Replies with proof'],['person','Your approvals in one list'],['bell','Reminders that send themselves']],go:'/team'}};
+let who='vendor',ME={};
+const say=el('p',{class:'muted',style:'margin:14px 0 0;font-size:15px'}),pts=el('div',{class:'pts'}),form=el('div'),seg=el('div',{class:'seg big',role:'group','aria-label':'Who are you?'},...[['vendor','I’m a vendor'],['staff','I work at Orchestra']].map(([k,l])=>el('button',{'data-k':k,'aria-pressed':k===who,onclick:()=>pick(k)},l)));
+function pick(k){who=k;[...seg.children].forEach(b=>b.setAttribute('aria-pressed',b.dataset.k===k));say.textContent=WHO[k].say;
+ pts.replaceChildren(...WHO[k].pts.map(([a,t],i)=>{const d=el('div',{class:'pt pop',style:`animation-delay:${.07*i}s`},el('div',{class:'art'},svg(ART[a])),el('span',{},t));return d}));draw()}
+function draw(){const em=el('input',{id:'em',type:'email',autocomplete:'username',placeholder:who==='vendor'?'Your email on file with Orchestra':'Your Orchestra email',required:true,'aria-label':'Email'}),pw=el('input',{id:'pw',type:'password',autocomplete:'current-password',placeholder:'Password',required:true,'aria-label':'Password',style:'margin-top:10px'}),err=el('div'),b=el('button',{class:'btn',style:'width:100%;margin-top:14px'},'Sign in');
+ if(ME.role){form.replaceChildren(el('p',{style:'margin:0 0 12px'},'You are signed in as ',el('b',{},ME.name),'.'),el('a',{class:'btn',style:'width:100%',href:ME.role==='vendor'?'/vendor':'/team'},ME.role==='vendor'?'Open my invoices':'Open Tempo'),el('a',{class:'btn sec',style:'width:100%;margin-top:10px',href:'/api/logout'},'Sign out'));return}
+ if(ME.auth===false){form.replaceChildren(el('a',{class:'btn',style:'width:100%',href:WHO[who].go},who==='vendor'?'Open the vendor page':'Open Tempo'),el('p',{class:'muted',style:'margin:12px 0 0'},'Sign-in is off on this computer.'));return}
+ const f=el('form',{},em,pw,b,err);f.addEventListener('submit',async e=>{e.preventDefault();b.disabled=true;b.textContent='Signing in…';let r;try{r=await api('/api/login',{email:em.value,password:pw.value})}catch(x){r={message:'Could not reach the server. Try again.'}}
+  if(r.ok){b.textContent='Welcome';document.body.classList.add('leave');setTimeout(()=>location.href=r.go,280);return}b.disabled=false;b.textContent='Sign in';err.replaceChildren(el('div',{class:'note warn pop',style:'margin-bottom:0;text-align:left'},r.message||'Sign-in failed.'))});
+ form.replaceChildren(f)}
+$('#app').append(
+ rise(el('img',{src:'/brand/logo.png',alt:'Orchestra',style:'height:26px;display:block;margin:0 auto 26px'}),0),
+ rise(el('div',{class:'wordmark','aria-label':'Tempo'},...'Tempo'.split('').map(c=>el('span',{},c))),1),
+ rise(el('div',{class:'metro','aria-hidden':'true'},el('i'),el('i'),el('i'),el('i')),2),
+ rise(el('p',{class:'sub',style:'margin:18px auto 30px;max-width:26ch'},'Where every Orchestra invoice payment stands.'),3),
+ rise(el('div',{class:'card',style:'text-align:center;padding:26px'},seg,say,el('div',{style:'margin-top:18px'},form)),4),
+ rise(pts,5));
+pick('vendor');api('/api/me').then(m=>{ME=m;draw()});
 </script></body></html>
