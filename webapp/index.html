@@ -9,6 +9,7 @@
 const $=s=>document.querySelector(s);
 const money=n=>'$'+Math.round(n).toLocaleString();
 const LANE={draft_reply:['Draft ready','ok'],internal_action_note:['Needs a person','warn'],no_draft:['No reply needed','']};
+const BK={send:['Ready to send','ok'],approver:['Waiting on approver',''],decide:['Needs a decision','warn'],fraud:['Possible fraud','bad'],none:['No reply needed','']};
 const FLAG={fraud:'Possible fraud',threat:'Escalation',executive_cc:'Executive copied'};
 const word={bank_change:'asks to change bank details',sign_in_link:'contains a sign-in link',threat:'threatens action',early_pay:'asks for early payment',late_fee:'mentions a late fee',not_received:'says payment not received'};
 const okv=v=>v==='ok'||(Array.isArray(v)&&!v.length);
@@ -21,7 +22,7 @@ const skel=t=>show(el('div',{},el('h1',{},t)),el('div',{class:'grid'},...[0,1,2]
 function show(...k){const a=$('#app');a.classList.remove('view');void a.offsetWidth;a.replaceChildren(...k);a.classList.add('view');window.scrollTo(0,0)}
 function expander(text,foot){return row=>()=>{const nx=row.nextSibling;if(nx&&nx.dataset&&nx.dataset.x)nx.remove();else row.after(el('div',{'data-x':1,class:'pop',style:'padding:0 0 18px'},el('div',{class:'draft'},text),el('p',{class:'muted',style:'margin:8px 0 0'},foot)))}}
 function rows(items,mk,text,foot){return el('div',{class:'card list'},...items.map(x=>{const row=el('div',{class:'item'},...mk(x),el('span',{class:'chev'},'›'));const f=expander(text(x),foot)(row);Object.assign(row,{tabIndex:0,onclick:f,onkeydown:e=>e.key==='Enter'&&f()});row.setAttribute('role','button');return row}))}
-function verdict(v){return el('div',{class:'verdict '+v.tone},el('div',{class:'mk'},{ok:'✓',warn:'!',bad:'✕'}[v.tone]||'–'),el('div',{},el('h3',{},v.title),el('p',{},v.why),el('p',{style:'margin-top:6px;font-weight:600'},'Next: '+v.next)))}
+function verdict(v){return el('div',{class:'verdict '+v.tone},el('div',{class:'mk'},{ok:'✓',warn:'!',bad:'✕',info:'→'}[v.tone]||'–'),el('div',{},el('h3',{},v.title),el('p',{},v.why),el('p',{style:'margin-top:6px;font-weight:600'},'Next: '+v.next)))}
 function proof(t){return el('div',{class:'card'},el('h3',{},'How we know'),el('p',{class:'muted'},'Each check is run against the records.'),...t.checks.map((c,i)=>el('div',{class:'chk'+(c.ok?'':' no'),style:`animation-delay:${.15+i*.12}s`},el('div',{class:'d'},c.ok?'✓':'!'),el('div',{},el('b',{},c.label),el('span',{},c.detail)))),...t.timeline.slice(0,3).map(x=>el('div',{style:'border-top:1px solid var(--line);margin-top:8px;padding-top:12px'},el('b',{style:'font-size:14px'},x.invoice),x.step!=null?tracker(t.steps,x.step):el('div',{class:'note warn'},'Records need a person to check'))))}
 let AIOK=false,CUR='';const TABS=[['home','Home'],['inbox','Inbox'],['approvals','Approvals'],['auto','Automations'],['proof','Results']];
 const NEED={home:['/api/radar'],inbox:['/api/tickets'],approvals:['/api/radar'],auto:['/api/automations'],proof:['/api/redteam']};
@@ -69,10 +70,11 @@ async home(){const r=await get('/api/radar');if(CUR!=='home')return;const top=r.
  requestAnimationFrame(()=>setTimeout(()=>bars.querySelectorAll('i').forEach(i=>i.style.width=i.dataset.w+'%'),400));
  get('/api/directory').then(d=>vend.append(...d.vendors.slice(0,5).map(v=>el('a',{class:'btn sm sec',href:'/vendor#email='+encodeURIComponent(v.email),target:'_blank',rel:'noopener'},v.name))))},
 
-async inbox(){const d=await get('/api/tickets');if(CUR!=='inbox')return;let f='all';const wrap=el('div');const n=k=>d.tickets.filter(t=>k==='all'||t.type===k).length;
- const seg=el('div',{class:'seg',role:'group'},...[['all','All'],['draft_reply','Drafts'],['internal_action_note','Needs a person'],['no_draft','No reply']].map(([k,l])=>el('button',{'aria-pressed':k==='all',onclick:e=>{f=k;[...seg.children].forEach(b=>b.setAttribute('aria-pressed',b===e.currentTarget));draw()}},`${l} ${n(k)}`)));
- const draw=()=>wrap.replaceChildren(el('div',{class:'card list pop'},...d.tickets.filter(t=>f==='all'||t.type===f).map(t=>el('div',{class:'item',...act(()=>ticket(t.id))},el('div',{class:'t'},el('b',{},t.subject),el('span',{class:'muted'},t.from)),t.flags.includes('fraud')&&el('span',{class:'tag bad'},FLAG.fraud),el('span',{class:'tag '+LANE[t.type][1]},t.decision?'Reviewed':LANE[t.type][0]),el('span',{class:'chev'},'›')))));
- show(el('div',{},el('h1',{},'Inbox'),el('p',{class:'sub'},'Every email, already read and sorted. Open one to see the verdict and the proof.')),el('div',{class:'row sp',style:'margin-bottom:16px'},seg,el('button',{class:'btn sm sec',onclick:tryit},'Try your own email')),wrap);draw()},
+async inbox(){const d=await get('/api/tickets');if(CUR!=='inbox')return;let f='all';const wrap=el('div');const n=k=>d.tickets.filter(t=>k==='all'||t.bucket===k).length;
+ const seg=el('div',{class:'seg',role:'group'},...[['all','All'],['send','Ready to send'],['approver','Waiting on approver'],['decide','Needs a decision'],['fraud','Possible fraud'],['none','No reply']].map(([k,l])=>el('button',{'aria-pressed':k==='all',onclick:e=>{f=k;[...seg.children].forEach(b=>b.setAttribute('aria-pressed',b===e.currentTarget));draw()}},`${l} ${n(k)}`)));
+ const draw=()=>wrap.replaceChildren(el('div',{class:'card list pop'},...d.tickets.filter(t=>f==='all'||t.bucket===f).map(t=>el('div',{class:'item',...act(()=>ticket(t.id))},el('div',{class:'t'},el('b',{},t.subject),el('span',{class:'muted'},t.from)),el('span',{class:'tag '+BK[t.bucket][1]},t.decision?'Reviewed':BK[t.bucket][0]),el('span',{class:'chev'},'›')))));
+ const done=n('send')+n('approver')+n('none');
+ show(el('div',{},el('h1',{},'Inbox'),el('p',{class:'sub'},`${done} of ${d.tickets.length} emails are fully worked out for you. ${n('decide')} need a decision and ${n('fraud')} look like fraud.`)),el('div',{class:'row sp',style:'margin-bottom:16px'},seg,el('button',{class:'btn sm sec',onclick:tryit},'Try your own email')),wrap);draw()},
 
 async approvals(){const r=await get('/api/radar');if(CUR!=='approvals')return;const mine=el('div');
  const sel=el('select',{id:'me',style:'max-width:320px',onchange:()=>draw()},el('option',{value:''},'Choose your name'),...r.groups.map(g=>el('option',{value:g.approver},`${g.approver} (${g.count})`)));
@@ -108,7 +110,7 @@ async function ticket(id){CUR='ticket';skel('Opening…');const t=await get('/ap
  const say=(c,x)=>dm.replaceChildren(el('div',{class:'note pop '+c},x));
  async function dec(k){say('ok','Saving…');await api('/api/decision',{ticket_id:id,decision:k});stale('/api/tickets');say('ok','Saved. Nothing was sent; a person sends the email from the real mailbox.')}
  async function warm(e){const b=e.currentTarget;b.disabled=true;b.textContent='Rewriting…';const r=await api('/api/polish',{ticket_id:id});b.disabled=false;b.textContent='Make it warmer';if(r.polished){dr.textContent=r.polished;say('ok',r.reason)}else say('warn',r.reason||'No change.')}
- show(el('div',{},el('button',{class:'btn sm sec',onclick:()=>go('inbox')},'‹ Inbox')),el('div',{},el('h1',{style:'font-size:30px;margin-top:8px'},t.subject),el('div',{class:'row'},t.flags.map(x=>el('span',{class:'tag bad'},FLAG[x]||x)),t.priority&&el('span',{class:'tag warn'},'Priority'),el('span',{class:'muted'},'From '+t.from))),
+ show(el('div',{},el('button',{class:'btn sm sec',onclick:()=>go('inbox')},'‹ Inbox')),el('div',{},el('h1',{style:'font-size:30px;margin-top:8px'},t.subject),el('div',{class:'row'},t.flags.filter(x=>x!=='fraud').map(x=>el('span',{class:'tag warn'},FLAG[x]||x)),t.priority&&el('span',{class:'tag warn'},'Priority'),el('span',{class:'muted'},'From '+t.from))),
   verdict(t.verdict),
   el('div',{class:'split'},el('div',{},el('div',{class:'card'},el('h3',{},'They wrote'),t.email.map(m=>el('p',{class:'mail'},m.body)),msg),
    el('div',{class:'card'},el('h3',{},t.type==='draft_reply'?'Suggested reply':'Note for a person'),dr,el('div',{class:'row',style:'margin-top:16px'},el('button',{class:'btn',onclick:()=>dec('approve')},'Approve'),el('button',{class:'btn sec',onclick:()=>dec('edit')},'Needs edits'),el('button',{class:'btn bad',onclick:()=>dec('reject')},'Reject'),t.text&&AIOK&&el('button',{class:'btn sec',style:'margin-left:auto',onclick:warm},'Make it warmer')),dm)),
