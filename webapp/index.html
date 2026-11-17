@@ -24,7 +24,7 @@ function rows(items,mk,text,foot){return el('div',{class:'card list'},...items.m
 function verdict(v){return el('div',{class:'verdict '+v.tone},el('div',{class:'mk'},{ok:'✓',warn:'!',bad:'✕',info:'→'}[v.tone]||'–'),el('div',{},el('h3',{},v.title),el('p',{},v.why),el('p',{style:'margin-top:6px;font-weight:600'},'Next: '+v.next)))}
 function proof(t){return el('div',{class:'card'},el('h3',{},'How we know'),el('p',{class:'muted'},'Each check is run against the records.'),...t.checks.map((c,i)=>el('div',{class:'chk'+(c.ok?'':' no'),style:`animation-delay:${.05+i*.05}s`},el('div',{class:'d'},c.ok?'✓':'!'),el('div',{},el('b',{},c.label),el('span',{},c.detail)))),...t.timeline.slice(0,3).map(x=>el('div',{style:'border-top:1px solid var(--line);margin-top:8px;padding-top:12px'},el('b',{style:'font-size:14px'},x.invoice),x.step!=null?tracker(t.steps,x.step):el('div',{class:'note warn'},'Records need a person to check'))))}
 let AIOK=false,CUR='',ME={role:'ap'};let TABS=[['home','Home'],['inbox','Inbox'],['intake','New ticket'],['lookup','Lookup'],['approvals','Approvals'],['auto','Automations'],['proof','Impact'],['conn','Connections']];
-const NEED={intake:[],lookup:[],myinbox:['/api/my/tickets'],home:['/api/radar'],inbox:['/api/tickets'],approvals:['/api/radar','/api/approved'],auto:['/api/automations'],proof:[],conn:['/api/connections'],mine:['/api/my']};
+const NEED={intake:[],lookup:[],myinbox:['/api/my/tickets'],home:['/api/radar'],inbox:['/api/tickets'],approvals:['/api/radar','/api/approved'],auto:['/api/automations'],proof:['/api/tickets'],conn:['/api/connections'],mine:['/api/my']};
 function go(t){CUR=t;history.replaceState(null,'','#'+t);[...$('#nav').children].forEach(b=>b.setAttribute('aria-selected',b.dataset.t===t));   // the tab lights up at once
  if(!NEED[t].every(u=>_c.has(u)))skel(TABS.find(x=>x[0]===t)[1]);VIEWS[t]()}
 async function init(){const sp=splash();ME=await api('/api/me');const full=ME.role==='ap';
@@ -146,13 +146,18 @@ async conn(d){d=d||await get('/api/connections');if(CUR!=='conn')return;const an
   any?el('div',{class:'row',style:'margin-bottom:16px'},el('button',{class:'btn sm',onclick:async e=>{e.currentTarget.disabled=true;e.currentTarget.textContent='Syncing…';const r=await api('/api/sync/now',{});_c.clear();_c.set('/api/connections',Promise.resolve(r));VIEWS.conn(r)}},'Sync now')):null,
   el('div',{class:'grid',style:'grid-template-columns:repeat(auto-fit,minmax(300px,1fr))'},...d.items.map(card)),note)},
 
-async proof(){if(CUR!=='proof')return;
- const A={tickets:2150,ap:60,status:20,mins:15,review:1.5,deflect:30},out=el('div',{class:'grid'}),ctl=el('div',{class:'grid'}),inp={};
- const f=[['tickets','Tickets a month, AP + AR'],['ap','Share that is AP, %'],['status','Status questions, % of AP'],['mins','Minutes per email today'],['review','Minutes to check a draft'],['deflect','Vendors who check the portal instead, %']];
- let first=true;function calc(){const v=Object.fromEntries(f.map(([k])=>[k,+inp[k].value||0]));const n=v.tickets*v.ap/100*v.status/100,today=n*v.mins/60,w=n*(1-v.deflect/100)*v.review/60,h=x=>Math.round(x)+' h';
-  out.replaceChildren(stat(first?n:Math.round(n).toLocaleString(),'status emails a month'),stat(first?today:h(today),'hours they take today',h),stat(first?today-w:h(today-w),'hours back each month',h));first=false}
+async proof(){const d=await get('/api/tickets');if(CUR!=='proof')return;
+ const T=d.tickets.length,cnt=k=>d.tickets.filter(t=>t.bucket===k).length,mix={none:cnt('none'),send:cnt('send'),approver:cnt('approver'),person:cnt('decide')+cnt('fraud')};
+ const A={day:150,mins:15,days:21,check:1.5,note:3},inp={},out=el('div',{class:'grid'}),bars=el('div',{class:'card',style:'margin-top:16px'}),ctl=el('div',{class:'grid'});
+ const f=[['day','Emails a day (call: 100 to 200)'],['mins','Minutes each today (call: about 15)'],['days','Working days a month'],['check','Minutes to check a Tempo reply'],['note','Minutes to forward an approver note']];
+ const row=(l,h,max,c)=>el('div',{class:'r'},el('span',{class:'n'},l),el('span',{class:'b'},el('i',{style:`width:${Math.max(2,h/max*100)}%;background:${c}`})),el('span',{class:'muted'},Math.round(h).toLocaleString()+' h'));
+ function calc(){const v=Object.fromEntries(f.map(([k])=>[k,+inp[k].value||0])),n=v.day*v.days,sh=k=>mix[k]/T;
+  const today=n*v.mins/60,after=n*(sh('send')*v.check+sh('approver')*v.note+sh('person')*v.mins)/60,saved=today-after;
+  out.replaceChildren(stat(Math.round(n),'payment emails a month'),stat(today,'hours they take today',x=>Math.round(x).toLocaleString()+' h'),stat(saved,'hours back each month',x=>Math.round(x).toLocaleString()+' h'),stat(saved/160,'full-time people freed up',x=>x.toFixed(1)));
+  bars.replaceChildren(el('h3',{},'Where the time goes'),el('div',{class:'bars'},row('Today',today,today,'var(--ink2)'),row('With Tempo',after,today,'var(--brand)')),
+   el('p',{class:'muted',style:'margin:14px 0 0'},`Based on how Tempo sorted the ${T} emails in the inbox: ${mix.none} need no reply, ${mix.send} get a checked reply, ${mix.approver} go to an approver, and ${mix.person} still need a person for the full ${v.mins} minutes.`))}
  f.forEach(([k,l])=>{inp[k]=el('input',{id:'i'+k,type:'number',step:'any',value:A[k],oninput:calc});ctl.append(el('div',{},el('label',{for:'i'+k,style:'margin-top:0'},l),inp[k]))});
- show(el('div',{},el('h1',{},'Impact'),el('p',{class:'sub'},'Change any number to match your month.')),out,el('div',{class:'card',style:'margin-top:16px'},ctl));calc()}};
+ show(el('div',{},el('h1',{},'Impact'),el('p',{class:'sub'},'Change any number to match your month.')),out,bars,el('div',{class:'card',style:'margin-top:16px'},ctl));calc()}};
 
 function lookupFor(inv){CUR='lookup';history.replaceState(null,'','#lookup');[...$('#nav').children].forEach(b=>b.setAttribute('aria-selected',b.dataset.t==='lookup'));VIEWS.lookup(inv)}
 function openNew(x){const steps=[['Read the email',x.from+(x.sender.known?' is on file: '+x.sender.who:' is not on file')],['Found the invoice',x.invoices.length?x.invoices.map(i=>i.invoice+' ('+i.vendor+')').join(', '):'No invoice number matched a record'],
