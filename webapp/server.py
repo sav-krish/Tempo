@@ -627,6 +627,8 @@ def intake(body):
              "custom_fields": [{"id": "linked_ticket_ids", "value": []}], "comments": [{"id": 1, "author_id": uid, "public": True, "body": text[:8000], "created_at": dt.datetime.now().isoformat(timespec="seconds") + "Z", "attachments": []}]}
         tid, _ = add_ticket(t, users); out.append({**classification(tid), "already": False})
     if not out: return {"ok": False, "message": "No tickets could be read from that file. It should look like the tickets.json in the data pack."}
+    auto_answer([x["id"] for x in out if not x["already"]])
+    for x in out: x["auto"] = any(r.get("ticket_id") == x["id"] and r.get("auto") for r in APPROVED_REPLIES)
     for k in ("digests", "radar"): _memo.pop(k, None)
     return {"ok": True, "items": out, "counts": dict(C.Counter(x["bucket"] for x in out))}
 
@@ -651,20 +653,21 @@ def apply_sync(records, tickets, source):
     new ones join the inbox marked New. Approvals made in Tempo stay applied until the record itself catches up."""
     with LOCK:
         n = P.merge(records or {})
-        added = updated = 0
+        added = updated = 0; fresh = []
         for t in tickets or []:
             t.setdefault("custom_fields", []); t.setdefault("email_cc_ids", []); t.setdefault("_source", source)
             if t["id"] in TK:
                 old = TK[t["id"]]
                 if old.get("comments") != t.get("comments") or old.get("status") != t.get("status"): old.clear(); old.update(t); updated += 1
             else:
-                P.tickets.insert(0, t); TK[t["id"]] = t; NEW[t["id"]] = {"at": dt.datetime.now().isoformat(timespec="seconds"), "ms": None, "source": source}; added += 1
+                P.tickets.insert(0, t); TK[t["id"]] = t; NEW[t["id"]] = {"at": dt.datetime.now().isoformat(timespec="seconds"), "ms": None, "source": source}; added += 1; fresh.append(t["id"])
         if n or added or updated:
             for bid in list(APPROVED):
                 b = P.bill_by_id.get(bid)
                 if b and b["approvalStatus"] != "Approved": ORIG.pop(bid, None); set_approved(bid, True)
             recompute()
-    return {"records": n, "new_tickets": added, "updated_tickets": updated}
+        auto = auto_answer(fresh)
+    return {"records": n, "new_tickets": added, "updated_tickets": updated, "answered": auto}
 
 
 def sync_source(name):
@@ -714,6 +717,46 @@ def connections():
                        "setup": "SYNC_KEY, then POST to /api/sync/push with the header X-Tempo-Key"},
                       {"key": "email", "name": "Email", "role": "Sends replies when Zendesk is not connected", "on": MAIL_ON, "setup": "SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS, MAIL_FROM"},
                       {"key": "gemini", "name": "Gemini", "role": "Reads each email and drafts the wording", "on": AI.available, "setup": "GEMINI_API_KEY"}]}
+
+
+# ----------------------------------------------------------------------------- answer verified status emails automatically (Finance switches this on)
+# Only when every fact in the reply is in the records and nothing about the email needs judgement. Everything else waits for a person.
+SETTINGS_FILE = os.path.join(A.STATE_DIR, "settings.json")
+AUTO_RULES = {"status_paid", "status_released", "status_scheduled", "status_approved_no_run", "status_multi"}
+
+
+def settings():
+    try: return {"auto_send": False, **json.load(open(SETTINGS_FILE))}
+    except Exception: return {"auto_send": False}
+
+
+def save_settings(body, who):
+    if not who or who["role"] != "ap": return {"ok": False}
+    cur = settings(); cur["auto_send"] = bool(body.get("auto_send")); cur["changed_by"] = who.get("name"); cur["changed_at"] = _now()
+    os.makedirs(A.STATE_DIR, exist_ok=True); json.dump(cur, open(SETTINGS_FILE, "w"))
+    return {"ok": True, **cur}
+
+
+def auto_ok(tid):
+    """Can this email be answered without a person? Every condition must hold."""
+    o, t = BY[tid], TK[tid]; c = E.build_ctx(t, P)
+    val = next((a["validator"] for a in AUDIT if a["ticket_id"] == tid), None)
+    return (o["output_type"] == "draft_reply" and o["_rule"] in AUTO_RULES and not o["flags"] and not o["priority"] and (val == "ok" or val == [])
+            and bool(c.vendor_from_sender) and not any(E.rule_signals(c, P).get(k) for k in ("bank_change", "sign_in_link", "lookalike_domain", "threat", "not_received")))
+
+
+TEMPO = {"role": "ap", "name": "Tempo (automatic)", "email": ""}
+
+
+def auto_answer(tids):
+    """Called for brand-new emails only. Returns how many were answered."""
+    if not settings()["auto_send"]: return 0
+    n = 0
+    for tid in tids:
+        if tid in TK and auto_ok(tid) and not any(x.get("ticket_id") == tid for x in APPROVED_REPLIES):
+            d, probs = approve_reply(tid, None, "standard", TEMPO)
+            if d and not probs: d["auto"] = True; send_message(d["id"], TEMPO); n += 1
+    return n
 
 
 def approved_queue():
@@ -829,7 +872,8 @@ def vendor_prefs(body, who=None):
 
 def automations():
     d, demo = memo("digests", lambda: A.approver_digests(P)), memo("demo", lambda: A.demo_events(P))
-    return {"reminders": [{k: g[k] for k in ("approver", "email", "count", "past_due", "subject", "text")} for g in d], "demo": demo, "signups": sum(1 for v in A.load_prefs().values() if v), "site": A.SITE, "live": LIVE_OUTBOX[:20], "replies": list(reversed(APPROVED_REPLIES))[:40], "mail": MAIL_ON}
+    return {"reminders": [{k: g[k] for k in ("approver", "email", "count", "past_due", "subject", "text")} for g in d], "demo": demo, "signups": sum(1 for v in A.load_prefs().values() if v), "site": A.SITE, "live": LIVE_OUTBOX[:20], "replies": list(reversed(APPROVED_REPLIES))[:40], "mail": MAIL_ON,
+            "settings": settings(), "auto_eligible": sum(1 for t in P.tickets if auto_ok(t["id"])), "inbox": len(P.tickets), "zendesk": ZD.on}
 
 
 VENDOR_OK = re.compile(r"^/($|vendor$|favicon\.ico$|art\.js$|app\.css$|theme\.css$|brand/|fonts/|api/vendor/)")
@@ -973,6 +1017,7 @@ class H(BaseHTTPRequestHandler):
                 return self.send(code, out)
             if self.path == "/api/sync/push": return self.send(*sync_push(body, self.headers.get("X-Tempo-Key")))
             if self.path == "/api/sync/now": return self.send(200, {"ok": True, "result": sync_all(), **connections()})
+            if self.path == "/api/settings": return self.send(200, save_settings(body, w))
             if self.path == "/api/my/approve": return self.send(200, my_approve(body, w))
             if self.path == "/api/intake": return self.send(200, intake(body))
             if self.path == "/api/vendor/login": return self.send(200, vendor_login(body))

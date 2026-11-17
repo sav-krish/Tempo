@@ -90,6 +90,18 @@ AP = {"role": "ap", "name": "Ulla Abernathy", "email": "ulla@x"}
 d, probs = S.approve_reply(990001, None, "standard", AP); sent = S.send_message(d["id"], AP)
 put = [x for x in SEEN if x[0] == "PUT"][-1]
 check("approving and sending an email that came from Zendesk answers it on that Zendesk ticket", sent["ok"] and put[1] == "/api/v2/tickets/990001.json" and "INV-70001" in put[3]["ticket"]["comment"]["body"] and "Zendesk" in sent["delivery"])
+def zt(i, body): return {**TICKETS[0], "id": i, "subject": "Invoice question", "description": body}
+TICKETS[:] = [zt(990010, "Status of INV-70001 please?")]
+r = S.sync_source("zendesk")
+check("with the switch off, a new status email waits for a person", r["got"]["answered"] == 0 and not any(x.get("ticket_id") == 990010 for x in S.APPROVED_REPLIES))
+check("only Finance can switch automatic answers on", not S.save_settings({"auto_send": True}, {"role": "employee"})["ok"] and S.save_settings({"auto_send": True}, AP)["auto_send"])
+TICKETS[:] = [zt(990011, "Hi, where does INV-70001 stand?"), zt(990012, "We changed banks. Please pay INV-70001 to our new account 000123456 routing 021000021."),
+              zt(990013, "INV-70001 is late. We will involve our lawyers unless paid today.")]
+r = S.sync_source("zendesk")
+put = [x for x in SEEN if x[0] == "PUT"][-1]
+check("with it on, a verified status email is answered on its Zendesk thread straight away", r["got"]["answered"] == 1 and put[1] == "/api/v2/tickets/990011.json")
+check("a bank-change email and a threat are never answered automatically", not any(x.get("ticket_id") in (990012, 990013) for x in S.APPROVED_REPLIES))
+check("the automatic reply is marked as sent by Tempo", any(x.get("ticket_id") == 990011 and x.get("auto") and x["sent_by"] == "Tempo (automatic)" for x in S.APPROVED_REPLIES))
 tba = S.CX.NetSuite({"NETSUITE_ACCOUNT": "1234567_SB1", "NETSUITE_CONSUMER_KEY": "ck", "NETSUITE_CONSUMER_SECRET": "cs", "NETSUITE_TOKEN_ID": "ti", "NETSUITE_TOKEN_SECRET": "ts"})
 h = tba._auth("POST", tba.base + "/services/rest/query/v1/suiteql?limit=1000&offset=0")["Authorization"]
 check("token-based auth signs with HMAC-SHA256 for the right account", tba.on and tba.base == "https://1234567-sb1.suitetalk.api.netsuite.com" and 'realm="1234567_SB1"' in h and "HMAC-SHA256" in h and "oauth_signature=" in h)
