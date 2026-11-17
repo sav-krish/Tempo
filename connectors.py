@@ -22,7 +22,8 @@ def _http(method, url, headers=None, body=None, timeout=30):
     h = {"Accept": "application/json", **({"Content-Type": "application/json"} if data else {}), **(headers or {})}
     with urllib.request.urlopen(urllib.request.Request(url, data=data, headers=h, method=method), timeout=timeout) as r:
         raw = r.read()
-    return json.loads(raw) if raw else {}
+    try: return json.loads(raw) if raw else {}
+    except ValueError: return {"text": raw.decode(errors="replace")}      # Slack webhooks answer with plain "ok"
 
 
 def _iso(ts):
