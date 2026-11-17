@@ -47,3 +47,8 @@ Full team guide: see the "NOVA x Orchestra: Team Guide" doc.
 
 - **AI (Gemini) in every email:** opening an email makes one Gemini call that summarises it, flags risks (each flag must quote the email) and writes the reply. The reply is used only if every date, number and reference matches the record-built draft; otherwise the standard wording stays. Models are tried in order (`gemini-flash-lite-latest` first) and a model that is out of quota or overloaded is skipped. Results → "Test Gemini now" shows whether it is answering.
 - **Approve and queue to send:** Finance approves (or edits, then approves) a reply; a human edit is fact-checked too. Approved replies appear under Automations, ready to send. Tempo never sends email itself.
+
+- **Sending:** Finance presses **Approve and send** (or Send in the outbox). The message is always delivered inside Tempo: the vendor sees it under Messages on their page. It also goes out by email when these are set on the server: `SMTP_HOST`, `SMTP_PORT` (587), `SMTP_USER`, `SMTP_PASS`, `MAIL_FROM`. The sample addresses end in `.example` and cannot receive mail, so for a demo also set `MAIL_TEST_TO=you@yourmail.com` and every email goes to that inbox. Tempo never sends anything by itself.
+- **Harmony for everyone:** staff and vendors both have Harmony (bottom right). Vendors get vendor answers and can only look up their own invoices. Asking Harmony for "the tour" replays the welcome tour.
+- **Welcome tour:** shown the first time each account signs in, with a different tour for vendors, employees and Finance.
+- **Speed:** the stylesheet and script are cached by the browser, and `.github/workflows/keep-awake.yml` opens the site every 10 minutes so the free Render instance does not go to sleep.
