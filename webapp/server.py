@@ -406,14 +406,29 @@ APPR_FILE = os.path.join(A.STATE_DIR, "approvals.jsonl")
 APPROVED, ORIG, LIVE_OUTBOX = {}, {}, []
 BILL_TICKETS = C.defaultdict(set)      # invoice id -> emails that mention it
 MY_TICKETS = C.defaultdict(set)        # employee email -> emails that involve them
-for _t in P.tickets:
-    _c, _o = E.build_ctx(_t, P), BY[_t["id"]]
-    if _c.emp: MY_TICKETS[_c.sender].add(_t["id"])
-    for _cc in _c.cc_emails:
-        if _cc in P.emp_by_email: MY_TICKETS[_cc].add(_t["id"])
-    for _b in ([P.bill_by_id[e["bill"]] for e in _o["_evidence"] if "bill" in e] or _c.bill_hits):
-        BILL_TICKETS[_b["internalId"]].add(_t["id"])
-        if A.stage_of(_b, P) == 0: MY_TICKETS[E.approver_for(_b, P)[1].lower()].add(_t["id"])
+
+
+def index_ticket(t):
+    c, o = E.build_ctx(t, P), BY[t["id"]]
+    if c.emp: MY_TICKETS[c.sender].add(t["id"])
+    for cc in c.cc_emails:
+        if cc in P.emp_by_email: MY_TICKETS[cc].add(t["id"])
+    for b in ([P.bill_by_id[e["bill"]] for e in o["_evidence"] if "bill" in e] or c.bill_hits):
+        BILL_TICKETS[b["internalId"]].add(t["id"])
+        if A.stage_of(b, P) == 0: MY_TICKETS[E.approver_for(b, P)[1].lower()].add(t["id"])
+
+
+def recompute():
+    """Run every ticket through the engine again and rebuild what depends on it. Used after a sync changes the records."""
+    res, aud = E.run(P.tickets, P)
+    RESULTS[:], AUDIT[:] = res, aud
+    BY.clear(); BY.update({r["ticket_id"]: r for r in res}); TK.clear(); TK.update({t["id"]: t for t in P.tickets})
+    BILL_TICKETS.clear(); MY_TICKETS.clear()
+    for t in P.tickets: index_ticket(t)
+    _memo.clear()
+
+
+for _t in P.tickets: index_ticket(_t)
 
 
 def set_approved(bid, on):
@@ -552,11 +567,7 @@ def add_ticket(t, users=(), save=True):
     t.setdefault("custom_fields", []); t.setdefault("email_cc_ids", [])
     res, aud = E.run([t], P)
     P.tickets.insert(0, t); TK[t["id"]] = t; BY[t["id"]] = res[0]; RESULTS.append(res[0]); AUDIT.append(aud[0])
-    c, o = E.build_ctx(t, P), res[0]
-    if c.emp: MY_TICKETS[c.sender].add(t["id"])
-    for b in ([P.bill_by_id[e["bill"]] for e in o["_evidence"] if "bill" in e] or c.bill_hits):
-        BILL_TICKETS[b["internalId"]].add(t["id"])
-        if A.stage_of(b, P) == 0: MY_TICKETS[E.approver_for(b, P)[1].lower()].add(t["id"])
+    index_ticket(t)
     NEW[t["id"]] = {"at": dt.datetime.now().isoformat(timespec="seconds"), "ms": round((time.time() - t0) * 1000)}
     if save:
         os.makedirs(A.STATE_DIR, exist_ok=True); open(INTAKE_FILE, "a").write(json.dumps({"ticket": t, "users": list(users or [])}) + "\n")
