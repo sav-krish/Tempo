@@ -34,10 +34,59 @@ def match(tid):
     return not sc["problems"] and not sc["unsafe"]
 
 
+# ----------------------------------------------------------------------------- who handles each email
+# Seniors take the emails that need judgement or diplomacy (fraud, threats, an executive copied, money that went missing).
+# Routine work is shared out so the AP specialists carry the same load. Emails that need no reply, or that Tempo answered, sit with Tempo.
+SENIOR_RULES = {"fraud", "holding_threat", "holding_exec_cc", "paid_not_received", "records_conflict", "returned", "early_or_fee", "unauthorized"}
+SENIOR_TITLE = re.compile(r"chief|director|controller|manager|head|lead|senior|vp|vice president", re.I)
+OWNER_FILE = os.path.join(A.STATE_DIR, "owners.json")
+
+
+def team():
+    fin = [e for e in P.employees if e.get("department") == "Finance" and str(e.get("isInactive", "")).upper() not in ("T", "TRUE")]
+    who = lambda e: {"email": e["email"].lower(), "name": f"{e['firstName']} {e['lastName']}", "title": e.get("title", "")}
+    seniors = [who(e) for e in fin if SENIOR_TITLE.search(e.get("title", ""))]
+    staff = [who(e) for e in fin if not SENIOR_TITLE.search(e.get("title", ""))] or seniors
+    return seniors or staff, staff
+
+
+def owners():
+    def build():
+        seniors, staff = team(); load = C.Counter(); out = {}
+        try: fixed = json.load(open(OWNER_FILE))
+        except Exception: fixed = {}
+        people = {p["email"]: p for p in seniors + staff}
+        for t in sorted(P.tickets, key=lambda t: t["id"]):
+            o = BY[t["id"]]; tid = t["id"]
+            if str(tid) in fixed and fixed[str(tid)] in people: p = people[fixed[str(tid)]]
+            elif bucket(o) == "none" or any(x.get("ticket_id") == tid and x.get("auto") for x in APPROVED_REPLIES): out[tid] = {"email": "", "name": "Tempo", "why": "No person needed"}; continue
+            else:
+                pool, why = (seniors, "Needs senior judgement") if (o["_rule"] in SENIOR_RULES or "fraud" in o["flags"]) else (staff, "Routine, shared evenly")
+                p = min(pool, key=lambda x: load[x["email"]])
+            load[p["email"]] += 1; out[tid] = {**p, "why": "Assigned by hand" if str(tid) in fixed else why}
+        return out
+    return memo("owners", build)
+
+
+def set_owner(body, who):
+    if not who or who["role"] != "ap": return {"ok": False}
+    try: fixed = json.load(open(OWNER_FILE))
+    except Exception: fixed = {}
+    fixed[str(int(body["ticket_id"]))] = (body.get("email") or "").lower()
+    os.makedirs(A.STATE_DIR, exist_ok=True); json.dump(fixed, open(OWNER_FILE, "w")); _memo.pop("owners", None)
+    return {"ok": True, "owner": owners().get(int(body["ticket_id"]))}
+
+
+def workload():
+    seniors, staff = team(); c = C.Counter(o["name"] for o in owners().values())
+    ppl = {p["email"]: p for p in seniors + staff}.values()
+    return [{"name": p["name"], "email": p["email"], "title": p["title"], "count": c[p["name"]]} for p in ppl] + [{"name": "Tempo", "email": "", "title": "No person needed", "count": c["Tempo"]}]
+
+
 def ticket_row(t):
     o = BY[t["id"]]
     return {"id": t["id"], "subject": t["subject"], "from": t["via"]["source"]["from"]["address"], "type": o["output_type"], "lane": LANE[o["output_type"]],
-            "bucket": bucket(o), "new": t["id"] in NEW, "category": CATEGORY.get(o["_rule"], o["_rule"]), "priority": o["priority"], "flags": o["flags"], "tag": o["reason_tag"], "rule": o["_rule"], "decision": (DECISIONS.get(t["id"]) or {}).get("decision")}
+            "bucket": bucket(o), "new": t["id"] in NEW, "category": CATEGORY.get(o["_rule"], o["_rule"]), "priority": o["priority"], "flags": o["flags"], "tag": o["reason_tag"], "rule": o["_rule"], "decision": (DECISIONS.get(t["id"]) or {}).get("decision"), "owner": owners().get(t["id"])}
 
 
 def evidence(o):
@@ -127,7 +176,7 @@ def fact(o):
 def verdict(o):
     r, f = o["_rule"], fact(o)
     if "fraud" in o["flags"]: return {"tone": "bad", "title": "Do not reply. Possible fraud.", "why": WHY["fraud"], "next": "Verify with the vendor by phone using the number on file."}
-    if o["output_type"] == "draft_reply": return {"tone": "ok", "title": "Safe to send this reply", "why": WHY.get(r, ""), "next": "Read it, press Approve, then send it from the AP mailbox."}
+    if o["output_type"] == "draft_reply": return {"tone": "ok", "title": "Safe to send this reply", "why": WHY.get(r, ""), "next": "Read it, then press Approve and send. It goes back to the sender in their own thread."}
     if r == "pending_to_approver": return {"tone": "info", "title": "Nothing wrong. It is waiting on an approver.", "why": (f + " " if f else "") + "There is no payment date to give until it is approved.", "next": "Send the note below to the approver."}
     if r == "paid_not_received": return {"tone": "warn", "title": "Paid in our records, but the vendor says it has not arrived", "why": (f + " " if f else "") + "The sender says they did not receive it. Telling them \"it was paid\" again would not help, so a person traces the payment first.", "next": "Trace the payment with the bank, then reply."}
     if o["output_type"] == "internal_action_note": return {"tone": "warn", "title": "Needs a decision from a person", "why": (f + " " if f and r in ("returned", "records_conflict") else "") + WHY.get(r, ""), "next": "Follow the note below. No reply goes to the sender yet."}
@@ -582,7 +631,7 @@ def add_ticket(t, users=(), save=True):
     res, aud = E.run([t], P)
     P.tickets.insert(0, t); TK[t["id"]] = t; BY[t["id"]] = res[0]; RESULTS.append(res[0]); AUDIT.append(aud[0])
     index_ticket(t)
-    NEW[t["id"]] = {"at": dt.datetime.now().isoformat(timespec="seconds"), "ms": round((time.time() - t0) * 1000)}
+    NEW[t["id"]] = {"at": dt.datetime.now().isoformat(timespec="seconds"), "ms": round((time.time() - t0) * 1000)}; _memo.pop("owners", None)
     if save:
         os.makedirs(A.STATE_DIR, exist_ok=True); open(INTAKE_FILE, "a").write(json.dumps({"ticket": t, "users": list(users or [])}) + "\n")
     return t["id"], True
@@ -751,7 +800,7 @@ TEMPO = {"role": "ap", "name": "Tempo (automatic)", "email": ""}
 def auto_answer(tids):
     """Called for brand-new emails only. Returns how many were answered."""
     if not settings()["auto_send"]: return 0
-    n = 0
+    n = 0; _memo.pop("owners", None)
     for tid in tids:
         if tid in TK and auto_ok(tid) and not any(x.get("ticket_id") == tid for x in APPROVED_REPLIES):
             d, probs = approve_reply(tid, None, "standard", TEMPO)
@@ -982,7 +1031,7 @@ class H(BaseHTTPRequestHandler):
         if p == "/favicon.ico": return self.send(200, open(os.path.join(ROOT, "webapp", "brand", "logo.png"), "rb").read(), "image/png", cache=True)
         if p == "/api/connections": return self.send(200, connections())
         if p == "/api/automations": return self.send(200, automations())
-        if p == "/api/tickets": return self.send(200, {"tickets": [ticket_row(t) for t in P.tickets], "stats": decisions_stats(), "has_key": bool(KEY),
+        if p == "/api/tickets": return self.send(200, {"tickets": [ticket_row(t) for t in P.tickets], "stats": decisions_stats(), "has_key": bool(KEY), "workload": workload(), "me": (w or {}).get("email", ""),
                                                       "key_pct": round(100 * sum(1 for t in P.tickets if match(t["id"])) / len(P.tickets), 1) if KEY else None})
         m = re.fullmatch(r"/api/ticket/(\d+)", p)
         if m and int(m.group(1)) in TK:
@@ -1018,6 +1067,7 @@ class H(BaseHTTPRequestHandler):
             if self.path == "/api/sync/push": return self.send(*sync_push(body, self.headers.get("X-Tempo-Key")))
             if self.path == "/api/sync/now": return self.send(200, {"ok": True, "result": sync_all(), **connections()})
             if self.path == "/api/settings": return self.send(200, save_settings(body, w))
+            if self.path == "/api/owner": return self.send(200, set_owner(body, w))
             if self.path == "/api/my/approve": return self.send(200, my_approve(body, w))
             if self.path == "/api/intake": return self.send(200, intake(body))
             if self.path == "/api/vendor/login": return self.send(200, vendor_login(body))
