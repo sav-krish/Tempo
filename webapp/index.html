@@ -1,10 +1,11 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Orchestra · AP workspace</title>
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Tempo · Orchestra</title>
 <link rel="stylesheet" href="/theme.css"><link rel="stylesheet" href="/app.css"></head><body>
-<header><div class="bar"><a class="brand" href="/"><img src="/brand/logo.png" alt="Orchestra" onerror="this.remove()"><span>AP workspace</span></a><nav id="nav" role="tablist" aria-label="Sections"></nav><button class="hbtn" id="helpbtn" aria-haspopup="dialog" onclick="helpOpen()"></button></div></header>
+<header><div class="bar"><a class="brand" href="/"><img src="/brand/logo.png" alt="Orchestra" onerror="this.remove()"><span>Tempo</span></a><nav id="nav" role="tablist" aria-label="Sections"></nav><div class="me" id="me"></div></div></header>
 <main id="app" class="view" tabindex="-1"></main>
-<footer><div><span>Orchestra Accounts Payable · payment status workspace</span><span>Sample data, snapshot Nov 13, 2026 · Nothing here is ever sent</span></div></footer>
-<div class="scrim" id="scrim" onclick="helpClose()"></div>
-<aside class="drawer" id="drawer" role="dialog" aria-label="Help" aria-hidden="true"><div class="hd"><h3>Help</h3><button class="x" aria-label="Close help" onclick="helpClose()">×</button></div><div class="bd"><div class="chat" id="hlog"></div><div class="chips" id="hchips" style="margin-top:14px"></div></div><div class="ft"><input id="hin" placeholder="Ask, or type an invoice number" aria-label="Your question"><button class="btn sm" onclick="helpAsk()">Ask</button></div></aside>
+<footer><div><span>Tempo · Orchestra Accounts Payable</span><span>Sample data, snapshot Nov 13, 2026 · Nothing here is ever sent</span></div></footer>
+<button class="fab" id="helpbtn" aria-haspopup="dialog" aria-label="Open help" title="Help" onclick="helpToggle()"></button>
+<div class="scrim" id="scrim" style="background:transparent" onclick="helpClose()"></div>
+<aside class="drawer" id="drawer" role="dialog" aria-label="Help" aria-hidden="true"><div class="hd"><h3>Tempo help</h3><button class="x" aria-label="Close help" onclick="helpClose()">×</button></div><div class="bd"><div class="chat" id="hlog"></div><div class="chips" id="hchips" style="margin-top:14px"></div></div><div class="ft"><input id="hin" placeholder="Ask, or type an invoice number" aria-label="Your question"><button class="btn sm" onclick="helpAsk()">Ask</button></div></aside>
 <script src="/art.js"></script><script>
 const $=s=>document.querySelector(s);
 const money=n=>'$'+Math.round(n).toLocaleString();
@@ -24,22 +25,26 @@ function expander(text,foot){return row=>()=>{const nx=row.nextSibling;if(nx&&nx
 function rows(items,mk,text,foot){return el('div',{class:'card list'},...items.map(x=>{const row=el('div',{class:'item'},...mk(x),el('span',{class:'chev'},'›'));const f=expander(text(x),foot)(row);Object.assign(row,{tabIndex:0,onclick:f,onkeydown:e=>e.key==='Enter'&&f()});row.setAttribute('role','button');return row}))}
 function verdict(v){return el('div',{class:'verdict '+v.tone},el('div',{class:'mk'},{ok:'✓',warn:'!',bad:'✕',info:'→'}[v.tone]||'–'),el('div',{},el('h3',{},v.title),el('p',{},v.why),el('p',{style:'margin-top:6px;font-weight:600'},'Next: '+v.next)))}
 function proof(t){return el('div',{class:'card'},el('h3',{},'How we know'),el('p',{class:'muted'},'Each check is run against the records.'),...t.checks.map((c,i)=>el('div',{class:'chk'+(c.ok?'':' no'),style:`animation-delay:${.15+i*.12}s`},el('div',{class:'d'},c.ok?'✓':'!'),el('div',{},el('b',{},c.label),el('span',{},c.detail)))),...t.timeline.slice(0,3).map(x=>el('div',{style:'border-top:1px solid var(--line);margin-top:8px;padding-top:12px'},el('b',{style:'font-size:14px'},x.invoice),x.step!=null?tracker(t.steps,x.step):el('div',{class:'note warn'},'Records need a person to check'))))}
-let AIOK=false,CUR='';const TABS=[['home','Home'],['inbox','Inbox'],['approvals','Approvals'],['auto','Automations'],['proof','Results']];
-const NEED={home:['/api/radar'],inbox:['/api/tickets'],approvals:['/api/radar'],auto:['/api/automations'],proof:['/api/redteam']};
+let AIOK=false,CUR='',ME={role:'ap'};let TABS=[['home','Home'],['inbox','Inbox'],['approvals','Approvals'],['auto','Automations'],['proof','Results']];
+const NEED={home:['/api/radar'],inbox:['/api/tickets'],approvals:['/api/radar'],auto:['/api/automations'],proof:['/api/redteam'],mine:['/api/my']};
 function go(t){CUR=t;history.replaceState(null,'','#'+t);[...$('#nav').children].forEach(b=>b.setAttribute('aria-selected',b.dataset.t===t));   // the tab lights up at once
  if(!NEED[t].every(u=>_c.has(u)))skel(TABS.find(x=>x[0]===t)[1]);VIEWS[t]()}
-function init(){TABS.forEach(([k,l])=>$('#nav').append(el('button',{role:'tab','data-t':k,onclick:()=>go(k)},l)));$('#helpbtn').append(svg(IC.chat),'Help');
+async function init(){splash();$('#helpbtn').append(svg(IC.robot));ME=await api('/api/me');const full=ME.role==='ap';
+ if(!full)TABS=[['mine','My approvals']];      // an employee outside Finance sees only their own work; the server enforces the same rule
+ TABS.forEach(([k,l])=>$('#nav').append(el('button',{role:'tab','data-t':k,onclick:()=>go(k)},l)));
+ if(ME.auth)$('#me').append(el('span',{},el('b',{},ME.name),' · '+ME.title),el('a',{class:'hbtn',href:'/api/logout',style:'text-decoration:none'},'Sign out'));
  api('/api/status').then(s=>{AIOK=s.available});
- const h=location.hash.slice(1);go(h in VIEWS?h:'home');let seen=false;try{seen=localStorage.getItem('tour')==='1'}catch(e){}if(!seen)tour();
- setTimeout(()=>['/api/radar','/api/tickets','/api/automations','/api/redteam','/api/directory'].forEach(get),300);       // load the other pages in the background
+ const h=location.hash.slice(1);go(TABS.some(t=>t[0]===h)?h:TABS[0][0]);let seen=false;try{seen=localStorage.getItem('tour')==='1'}catch(e){}if(!seen&&full)setTimeout(tour,2100);
+ if(full)setTimeout(()=>['/api/radar','/api/tickets','/api/automations','/api/redteam','/api/directory'].forEach(get),300);       // load the other pages in the background
  $('#hin').addEventListener('keydown',e=>e.key==='Enter'&&helpAsk());document.addEventListener('keydown',e=>e.key==='Escape'&&helpClose())}
 
 // ---- Help: a side panel available on every page
 let helpInit=false;
 const HQ=['How do I find the status of an invoice?','A vendor asked to change their bank details','How do I see what I need to approve?','How do vendors get updates without emailing us?'];
 function hsay(c,...k){const m=el('div',{class:'msg '+c},...k);$('#hlog').append(m);m.scrollIntoView({block:'nearest',behavior:'smooth'});return m}
+function helpToggle(){$('#drawer').classList.contains('on')?helpClose():helpOpen()}
 function helpOpen(q){$('#drawer').classList.add('on');$('#scrim').classList.add('on');$('#drawer').setAttribute('aria-hidden','false');
- if(!helpInit){helpInit=true;hsay('bot','Hi. Ask me how to do something, or type an invoice number and I will look it up.');$('#hchips').append(...HQ.map(x=>el('button',{class:'btn sm sec',onclick:()=>helpAsk(x)},x)),el('button',{class:'btn sm sec',onclick:()=>{helpClose();tour(true)}},'Take the tour'))}
+ if(!helpInit){helpInit=true;hsay('bot','Hi, I’m the Tempo helper. Ask me how to do something, or type an invoice number and I will look it up.');$('#hchips').append(...(ME.role==='ap'?HQ:HQ.slice(2)).map(x=>el('button',{class:'btn sm sec',onclick:()=>helpAsk(x)},x)));if(ME.role==='ap')$('#hchips').append(el('button',{class:'btn sm sec',onclick:()=>{helpClose();tour(true)}},'Take the tour'))}
  if(q)helpAsk(q);else setTimeout(()=>$('#hin').focus(),350)}
 function helpClose(){$('#drawer').classList.remove('on');$('#scrim').classList.remove('on');$('#drawer').setAttribute('aria-hidden','true')}
 async function helpAsk(q){q=(q||$('#hin').value).trim();if(!q)return;$('#hin').value='';hsay('me',q);const wait=hsay('bot','…');const r=await api('/api/help',{q});wait.remove();
@@ -54,13 +59,20 @@ function tour(force){const S=[['mail','An email asks: where’s my payment?','Ve
  draw();document.body.append(ov)}
 
 const VIEWS={
+async mine(){const m=await get('/api/my');if(CUR!=='mine')return;const first=(m.name||'').split(' ')[0];
+ if(!m.count)return show(el('div',{},el('h1',{},'Hi '+first),el('p',{class:'sub'},'Nothing is waiting on your approval. You are all caught up.')),art('person'));
+ show(el('div',{},el('h1',{},`Hi ${first}, ${m.count} invoices are waiting on you`),el('p',{class:'sub'},'Vendors cannot be given a payment date until these are approved. The most urgent are first.')),
+  el('div',{class:'grid'},stat(m.count,'waiting on you'),stat(m.past_due,'already past due'),stat(m.amount,'total value',money),stat(m.oldest,'longest wait',v=>Math.round(v)+' days')),
+  sec('Your list','Approve these in the finance system as usual. This page only shows them.',el('div',{class:'card',style:'overflow:auto'},el('table',{},el('tr',{},...['Invoice','Vendor','Amount','Due','Waiting','Past due'].map(x=>el('th',{},x))),...m.bills.map(b=>el('tr',{},el('td',{},el('b',{},b.bill)),el('td',{},b.vendor),el('td',{},money(b.amount)),el('td',{},b.due),el('td',{},b.age+' days'),el('td',{},b.past_due?el('span',{class:'tag bad'},b.past_due+' days'):'–')))))),
+  sec('Your daily reminder','This is the summary you get each weekday morning.',el('div',{class:'card'},el('div',{class:'draft'},m.reminder))))},
+
 async home(){const r=await get('/api/radar');if(CUR!=='home')return;const top=r.groups.slice(0,5),mx=top[0].count;
  const bars=el('div',{class:'bars'},...top.map(g=>el('div',{class:'r'},el('span',{class:'n'},g.approver),el('span',{class:'b'},el('i',{'data-w':Math.round(g.count/mx*100)})),el('span',{class:'muted'},g.count))));
  const pick=(i,t,d,f)=>el('div',{class:'card link',...act(f)},ico(i),el('h3',{},t),el('p',{class:'muted',style:'margin:0'},d));
  const block=(a,k,t,d,rev)=>el('div',{class:'block'+(rev?' rev':'')},art(a),el('div',{},el('div',{class:'k'},k),el('h3',{},t),el('p',{},d)));
  const qa=(q,a)=>el('div',{class:'card'},el('h3',{},q),el('p',{},a));
  const vend=el('div',{class:'chips'});
- show(el('section',{class:'hero'},el('div',{},el('div',{class:'eyebrow'},'Orchestra Accounts Payable'),el('h1',{},'Answer “where’s my payment?” with proof'),el('p',{},'See a verdict, a ready reply and the records behind it. You approve. Nothing is sent for you.'),el('div',{class:'row'},el('button',{class:'btn mint',onclick:()=>go('inbox')},'Open the inbox'),el('button',{class:'btn ghost',onclick:()=>tour(true)},'Take the tour'))),svg(ART.hero)),
+ show(el('section',{class:'hero'},el('div',{},el('div',{class:'eyebrow'},'Tempo · Orchestra Accounts Payable'),el('h1',{},'Answer “where’s my payment?” with proof'),el('p',{},'See a verdict, a ready reply and the records behind it. You approve. Nothing is sent for you.'),el('div',{class:'row'},el('button',{class:'btn mint',onclick:()=>go('inbox')},'Open the inbox'),el('button',{class:'btn ghost',onclick:()=>tour(true)},'Take the tour'))),svg(ART.hero)),
   sec('What do you need to do?','',el('div',{class:'grid'},pick('inbox','Answer a payment email','Verdict, reply and proof.',()=>go('inbox')),pick('check','Approve or chase invoices','Your list, and who holds the rest.',()=>go('approvals')),pick('bolt','See what goes out by itself','Reminders, alerts, vendor updates.',()=>go('auto')),pick('chat','Ask how to do something','Step-by-step answers.',()=>helpOpen()))),
   sec(`${r.total} invoices are stuck waiting for approval`,'This is why vendors email. Until an invoice is approved, nobody can give them a date.',el('div',{class:'grid'},stat(r.amount,'waiting to be approved',money),stat(r.past_due,'already past due'),stat(Math.round(r.top5_share*100),'held by just five approvers',v=>Math.round(v)+'%')),el('div',{class:'card',style:'margin-top:16px'},el('h3',{},'Who they are waiting on'),bars,el('div',{style:'margin-top:18px'},el('button',{class:'btn sm',onclick:()=>go('approvals')},'See every approver')))),
   sec('How one email gets answered','',block('mail','Step 1','It reads the email','It finds the invoice number and the vendor, even in messy writing like “inv#95020pls”.'),block('records','Step 2','The records decide','Every date and reference in the reply comes from the payment records. A checker blocks anything else.',1),block('person','Step 3','You approve','You get one clear verdict and the proof beside it. You send the reply from the AP mailbox.'),el('div',{style:'margin-top:10px'},el('button',{class:'btn',onclick:()=>go('inbox')},'Try it on a real example'))),
@@ -68,7 +80,7 @@ async home(){const r=await get('/api/radar');if(CUR!=='home')return;const top=r.
   sec('See what a vendor sees','Open the vendor page as one of these sample vendors.',el('div',{class:'card'},vend)),
   el('section',{class:'cta'},el('h2',{},'Start with one email'),el('p',{},'Open the inbox, pick any email, and read the verdict.'),el('button',{class:'btn',onclick:()=>go('inbox')},'Open the inbox')));
  requestAnimationFrame(()=>setTimeout(()=>bars.querySelectorAll('i').forEach(i=>i.style.width=i.dataset.w+'%'),400));
- get('/api/directory').then(d=>vend.append(...d.vendors.slice(0,5).map(v=>el('a',{class:'btn sm sec',href:'/vendor#email='+encodeURIComponent(v.email),target:'_blank',rel:'noopener'},v.name))))},
+ get('/api/directory').then(d=>vend.append(...d.vendors.slice(0,5).map(v=>el('a',{class:'btn sm sec',href:ME.auth?'/vendor?as='+v.id:'/vendor#email='+encodeURIComponent(v.email),target:'_blank',rel:'noopener'},v.name))))},
 
 async inbox(){const d=await get('/api/tickets');if(CUR!=='inbox')return;let f='all';const wrap=el('div');const n=k=>d.tickets.filter(t=>k==='all'||t.bucket===k).length;
  const seg=el('div',{class:'seg',role:'group'},...[['all','All'],['send','Ready to send'],['approver','Waiting on approver'],['decide','Needs a decision'],['fraud','Possible fraud'],['none','No reply']].map(([k,l])=>el('button',{'aria-pressed':k==='all',onclick:e=>{f=k;[...seg.children].forEach(b=>b.setAttribute('aria-pressed',b===e.currentTarget));draw()}},`${l} ${n(k)}`)));

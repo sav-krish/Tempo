@@ -28,3 +28,14 @@ Full team guide: see the "NOVA x Orchestra: Team Guide" doc.
 - **Help assistant:** answers only from `webapp/faq.json` and the records. Edit that file to change the answers.
 - **Tests:** `python3 test_ai_layer.py` and `python3 test_automations.py` should both end with ALL PASS.
 - Vendor notification sign-ups are stored in `.state/` and reset when a free Render instance restarts.
+
+
+## NEW (Nov 16, evening): Tempo, sign-in with Supabase
+- The product is now called **Tempo**. Help is the robot button at the bottom right.
+- **Sign-in:** set `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY` (in `.env` locally, in Render's Environment when hosted) and every page asks people to sign in at `/login`.
+  Without those two settings the site runs as before (open on your laptop, or the shared `APP_PASSWORD` when hosted).
+- **Accounts:** `python3 setup_supabase.py` (laptop only, needs `SUPABASE_SECRET_KEY` in `.env`) creates one login per active employee and one per vendor. Everyone uses the `DEMO_PASSWORD` it saves in `.env`. `logins.csv` lists the emails and roles.
+- **Who sees what** (enforced by the server, from the records): Finance staff see everything; any other employee sees only the invoices waiting on them; a vendor sees only their own invoices.
+- Also set `SECRET` to any long random text on Render so people stay signed in when the server restarts.
+- **Font:** Orchestra uses Degular, which is a licensed font. Put `Degular-Regular.woff2`, `Degular-Semibold.woff2` and `Degular-Bold.woff2` in `webapp/fonts/` and the site uses them; until then it falls back to Inter.
+- **Tests:** `python3 test_auth.py` should end with ALL PASS.
