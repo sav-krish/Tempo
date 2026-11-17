@@ -334,20 +334,24 @@ def read_session(cookie):
 _tries = C.defaultdict(list)
 def login(body, ip):
     now = time.time(); _tries[ip] = [t for t in _tries[ip] if now - t < 300]
-    if len(_tries[ip]) >= 8: return 429, {"ok": False, "message": "Too many tries. Wait a few minutes."}, None
-    _tries[ip].append(now)
+    if len(_tries[ip]) >= 8: return 429, {"ok": False, "message": "Too many wrong passwords. Wait a few minutes."}, None
     email, pw = (body.get("email") or "").strip().lower(), body.get("password") or ""
-    bad = (401, {"ok": False, "message": "That email and password do not match. Check the email is typed exactly as it is on file."}, None)
-    if not email or not pw: return bad
+    def bad_pw(): _tries[ip].append(now); return 401, {"ok": False, "message": "That email and password do not match. Check the email is typed exactly as it is on file."}, None      # only wrong passwords count toward the limit
+    if not email or not pw: return bad_pw()
     try:
         try: verified = sb_password_login(email, pw).lower()
         except urllib.error.HTTPError as e:
             if e.code not in (400, 401, 403, 422) or pw == pw.strip(): raise
             verified = sb_password_login(email, pw.strip()).lower()          # a pasted password often carries a stray space
-    except urllib.error.HTTPError as e: return bad if e.code in (400, 401, 403, 422) else (502, {"ok": False, "message": "Sign-in service is not responding. Try again."}, None)
+    except urllib.error.HTTPError as e: return bad_pw() if e.code in (400, 401, 403, 422) else (502, {"ok": False, "message": "Sign-in service is not responding. Try again."}, None)
     except Exception: return 502, {"ok": False, "message": "Sign-in service is not responding. Try again."}, None
     who = identity(verified)
     if not who: return 403, {"ok": False, "message": "This account has no access to Tempo."}, None
+    door = body.get("as")          # which side of the sign-in page they chose
+    if door == "staff" and who["role"] == "vendor":
+        return 403, {"ok": False, "switch": "vendor", "message": "Sorry, we couldn’t find you as Orchestra staff. Are you a vendor instead?"}, None
+    if door == "vendor" and who["role"] != "vendor":
+        return 403, {"ok": False, "switch": "staff", "message": "Sorry, we couldn’t find you as a vendor. Do you work at Orchestra instead?"}, None
     return 200, {"ok": True, "role": who["role"], "go": "/vendor" if who["role"] == "vendor" else "/team"}, make_session(who)
 
 

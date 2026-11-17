@@ -1,9 +1,14 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Tempo · Orchestra invoice payments</title>
 <link rel="stylesheet" href="/theme.css"><link rel="stylesheet" href="/app.css"></head><body>
-<div class="aura" aria-hidden="true"><b class="l1"></b><b class="l2"></b><b class="r1"></b><b class="r2"></b><i class="a"></i><i class="b"></i><i class="a"></i><i class="b"></i><i class="a"></i><i class="b"></i></div>
+<div class="aura" aria-hidden="true"><b class="l1"></b><b class="r1"></b><svg class="wv wl" viewBox="0 0 300 1000" preserveAspectRatio="none"></svg><svg class="wv wr" viewBox="0 0 300 1000" preserveAspectRatio="none"></svg></div>
 <main id="app" style="max-width:560px;padding-top:56px;text-align:center"></main>
 <footer><div><span>Tempo · Orchestra Accounts Payable</span><span>Nothing here is ever sent without a person</span></div></footer>
 <script src="/art.js"></script><script>
+// Freeform waves down both edges, in Orchestra's greens. Each layer is a sum of three sine curves that repeats every 500 units, so it can flow forever without a seam.
+(function(){const NS='http://www.w3.org/2000/svg',L=500,layers=[[178,46,24,13,.4,1.9,'#dff5cf',.85,38],[120,38,20,11,2.1,.3,'#9dbf7c',.42,52],[66,30,15,9,4.0,2.6,'#26330f',.16,44]];
+ document.querySelectorAll('.wv').forEach((svg,side)=>layers.forEach(([base,a1,a2,a3,p1,p2,fill,op,dur],i)=>{let d='M0,-500';
+  for(let y=-L;y<=1000;y+=10){const t=2*Math.PI*y/L,x=base+a1*Math.sin(t+p1+side)+a2*Math.sin(2*t+p2)+a3*Math.sin(3*t+p1*p2+side*2);d+=` L${x.toFixed(1)},${y}`}
+  const p=document.createElementNS(NS,'path');p.setAttribute('d',d+' L0,1000 Z');p.setAttribute('fill',fill);p.setAttribute('fill-opacity',op);p.style.animation=`flow ${dur+side*7}s linear infinite ${(i+side)%2?'reverse':''}`;svg.append(p)}))})();
 const wait=splash()?1.75:0, $=s=>document.querySelector(s);
 const rise=(n,i)=>{n.classList.add('rise');n.style.animationDelay=(wait+.12*i)+'s';return n};
 const WHO={vendor:{say:'See where every one of your invoices stands.',pts:[['track','The stage of each invoice'],['records','Dates from our payment records'],['bell','Email updates, if you want them']],go:'/vendor'},
@@ -15,8 +20,9 @@ function pick(k){who=k;[...seg.children].forEach(b=>b.setAttribute('aria-pressed
 function draw(){const em=el('input',{id:'em',type:'email',autocomplete:'username',placeholder:who==='vendor'?'Your email on file with Orchestra':'Your Orchestra email',required:true,'aria-label':'Email'}),pw=el('input',{id:'pw',type:'password',autocomplete:'current-password',placeholder:'Password',required:true,'aria-label':'Password',style:'margin-top:10px'}),err=el('div'),b=el('button',{class:'btn',style:'width:100%;margin-top:14px'},'Sign in');
  if(ME.auth===false){form.replaceChildren(el('a',{class:'btn',style:'width:100%',href:WHO[who].go},who==='vendor'?'Open the vendor page':'Open Tempo'),el('p',{class:'muted',style:'margin:12px 0 0'},'Sign-in is off on this computer.'));return}
  if(ME.role){form.replaceChildren(el('p',{style:'margin:0 0 12px'},'You are signed in as ',el('b',{},ME.name),'.'),el('a',{class:'btn',style:'width:100%',href:ME.role==='vendor'?'/vendor':'/team'},ME.role==='vendor'?'Open my invoices':'Open Tempo'),el('a',{class:'btn sec',style:'width:100%;margin-top:10px',href:'/api/logout'},'Sign out'));return}
- const f=el('form',{},em,pw,b,err);f.addEventListener('submit',async e=>{e.preventDefault();b.disabled=true;b.textContent='Signing in…';let r;try{r=await api('/api/login',{email:em.value,password:pw.value})}catch(x){r={message:'Could not reach the server. Try again.'}}
-  if(r.ok){b.textContent='Welcome';document.body.classList.add('leave');setTimeout(()=>location.href=r.go,280);return}b.disabled=false;b.textContent='Sign in';err.replaceChildren(el('div',{class:'note warn pop',style:'margin-bottom:0;text-align:left'},r.message||'Sign-in failed.'))});
+ const f=el('form',{},em,pw,b,err);f.addEventListener('submit',async e=>{e.preventDefault();b.disabled=true;b.textContent='Signing in…';let r;try{r=await api('/api/login',{email:em.value,password:pw.value,as:who})}catch(x){r={message:'Could not reach the server. Try again.'}}
+  if(r.ok){b.textContent='Welcome';document.body.classList.add('leave');setTimeout(()=>location.href=r.go,280);return}b.disabled=false;b.textContent='Sign in';const keep=[em.value,pw.value];
+  err.replaceChildren(el('div',{class:'note warn pop',style:'margin-bottom:0;text-align:left'},el('div',{},r.message||'Sign-in failed.'),r.switch?el('button',{type:'button',class:'btn sm',style:'margin-top:10px',onclick:()=>{pick(r.switch);document.getElementById('em').value=keep[0];document.getElementById('pw').value=keep[1];document.getElementById('pw').form.requestSubmit()}},r.switch==='vendor'?'Yes, sign me in as a vendor':'Yes, sign me in as Orchestra staff'):null))});
  form.replaceChildren(f)}
 $('#app').append(
  rise(el('img',{src:'/brand/logo.png',alt:'Orchestra',style:'height:26px;display:block;margin:0 auto 26px'}),0),
