@@ -54,7 +54,7 @@ const TOURS={
   ['person','You approve, then you send','Edit if you like, then press Approve and send. It goes back to the sender in the same email thread.'],
   ['track','Fix the cause','Approvals shows who is holding which invoices. Approvers sign in, see their own list, and approve there.'],
   ['bell','Fewer emails next month','Automations builds daily reminders for approvers and stage updates for vendors.'],
-  ['chat','Talk it through','Threads keep the conversation about an invoice in one place, with its approver in it. Discuss with the team starts one from any email.'],
+  ['person','Talk it through','Threads keep the conversation about an invoice in one place, with its approver in it. Discuss with the team starts one from any email.'],
   ['team','Ask Harmony','Harmony, at the bottom right, answers how-to questions and looks up any invoice. Ask it for “the tour” to see this again.']]};
 function tour(role,name,key,force){let seen=false;try{seen=localStorage.getItem(key)==='1'}catch(e){}if(seen&&!force)return;const S=(TOURS[role]||TOURS.vendor)((name||'').split(' ')[0]);let i=0;
  const ov=el('div',{class:'ov',role:'dialog','aria-modal':'true','aria-label':'Welcome tour'}),close=()=>{ov.remove();try{localStorage.setItem(key,'1')}catch(e){}};
