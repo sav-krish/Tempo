@@ -55,6 +55,10 @@ class Pack:
         self.tickets, self.users = T["tickets"], {u["id"]: u for u in T["users"]}
         lf = os.path.join(d, "linked_tickets.json")
         self.linked = {t["id"]: t for t in (json.load(open(lf))["tickets"] if os.path.exists(lf) else [])}
+        self.reindex()
+
+    def reindex(self):
+        """Rebuild every lookup table from the record lists. Called at start and after a sync brings in new records."""
         for t in self.tickets:
             self.linked.setdefault(t["id"], t)
         self.vendor_by_id = {v["internalId"]: v for v in self.vendors}
@@ -78,6 +82,36 @@ class Pack:
             self.run_by_bill.setdefault(r["bill_internal_id"], []).append(r)
         self.known_domains = {c.split("@")[-1] for c in self.contact_vendor} | {e["email"].split("@")[-1].lower() for e in self.employees}
         self.vendor_names = [(norm(v["companyName"]), v["internalId"], v["companyName"]) for v in self.vendors]
+
+    KEYS = {"vendors": "internalId", "employees": "internalId", "bills": "internalId", "payments": "internalId"}
+
+    def merge(self, records):
+        """Fold fresh records from a system of record into the pack. Rows with a known id replace the old row in place
+        (so anything holding a reference sees the change); new ids are added. Payment runs are keyed by run + invoice.
+        Returns how many rows changed per kind."""
+        n = {}
+        for kind, key in self.KEYS.items():
+            rows = records.get(kind) or []
+            if not rows: continue
+            have = {r[key]: r for r in getattr(self, kind)}
+            for r in rows:
+                r = {k: ("" if v is None else str(v)) for k, v in r.items()}
+                if r.get(key) in have:
+                    if any(have[r[key]].get(k) != v for k, v in r.items()): have[r[key]].update(r); n[kind] = n.get(kind, 0) + 1
+                elif r.get(key):
+                    getattr(self, kind).append(r); have[r[key]] = r; n[kind] = n.get(kind, 0) + 1
+        runs = records.get("runs") or []
+        if runs:
+            have = {(r["run_id"], r["bill_internal_id"]): r for r in self.runs}
+            for r in runs:
+                r = {k: ("" if v is None else str(v)) for k, v in r.items()}; k = (r.get("run_id"), r.get("bill_internal_id"))
+                if k in have:
+                    if have[k] != r: have[k].update(r); n["runs"] = n.get("runs", 0) + 1
+                else: self.runs.append(r); have[k] = r; n["runs"] = n.get("runs", 0) + 1
+        for u in records.get("users") or []:
+            if u.get("id") is not None: self.users[u["id"]] = u
+        if n: self.reindex()
+        return n
 
 
 # ----------------------------------------------------------------------------- text signals (rules)
