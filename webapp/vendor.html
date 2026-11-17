@@ -56,6 +56,34 @@ async function home(){const r=await api('/api/vendor/invoices',{token:TOKEN,as:A
   el('div',{class:'grid',style:'grid-template-columns:repeat(auto-fit,minmax(118px,1fr))'},...Object.keys(NAME).filter(k=>r.counts[k]||k!=='review').map(tile)),
   r.messages.length?el('section',{},el('h2',{style:'margin-top:34px'},`Messages from Orchestra (${r.messages.length})`),el('div',{class:'card list'},...r.messages.map(m=>{const b=el('div',{style:'display:none;padding:0 0 16px'},el('div',{class:'draft',style:'font-size:14px'},m.text));return el('div',{},el('div',{class:'item',tabindex:0,role:'button',onclick:()=>{b.style.display=b.style.display==='none'?'':'none'}},el('div',{class:'t'},el('b',{},m.subject),el('span',{class:'muted'},'Sent '+m.at)),el('span',{class:'chev'},'›')),b)}))):null,
   el('div',{class:'row sp',style:'margin:26px 0 14px'},seg,search),list,
+  docsSection(),
   el('section',{class:'cta',style:'text-align:left;margin-top:40px;padding:32px'},el('h2',{},'Email updates'),el('p',{style:'margin:0 0 16px;max-width:none'},'Pick the stages you want to hear about. You get one short email when an invoice reaches one.'),el('div',{class:'card',style:'margin:0'},...sw,saved),el('p',{style:'margin:14px 0 0;font-size:14px;max-width:none'},'Dates come from our payment records. If there is no date yet, we say so.')));draw()}
+// ---- Documents Orchestra needs on file to pay you
+const COUNTRIES=[['US','United States'],['CA','Canada'],['GB','United Kingdom'],['IE','Ireland'],['DE','Germany'],['FR','France'],['NL','Netherlands'],['ES','Spain'],['IT','Italy'],['MX','Mexico'],['OT','Somewhere else']];
+const STATES='AL AK AZ AR CA CO CT DE DC FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY'.split(' ');
+function docsSection(){const box=el('section',{style:'margin-top:40px'});const q=()=>`token=${encodeURIComponent(TOKEN||'')}&as=${encodeURIComponent(AS||'')}`;
+ const LABEL={accepted:['On file','ok'],received:['Received, being checked',''],rejected:['Sent back','bad'],missing:['Needed','warn']};
+ async function load(profile){const d=await api('/api/vendor/docs',{token:TOKEN,as:AS,profile});if(!d.ok)return;draw(d)}
+ function form(d,edit){const p=d.profile||{},c=el('select',{id:'dc'},el('option',{value:''},'Choose'),...COUNTRIES.map(([k,l])=>el('option',{value:k,selected:p.country===k},l))),
+   st=el('select',{id:'ds'},el('option',{value:''},'Choose'),...STATES.map(k=>el('option',{value:k,selected:p.state===k},k))),m=el('select',{id:'dm'},...[['ACH','ACH (US bank transfer)'],['Wire','Wire transfer'],['Check','Paper check']].map(([k,l])=>el('option',{value:k,selected:p.method===k},l))),sw=el('div',{},el('label',{for:'ds'},'State'),st);
+  const sync=()=>sw.style.display=c.value==='US'?'':'none';c.onchange=sync;sync();
+  return el('div',{class:'card'},el('h3',{},edit?'Update your details':'Two quick questions first'),el('p',{class:'muted',style:'margin:0'},'The forms we need depend on where your business is based and how you are paid.'),
+   el('div',{class:'grid',style:'margin-top:6px'},el('div',{},el('label',{for:'dc'},'Where is your business based?'),c),sw,el('div',{},el('label',{for:'dm'},'How do you want to be paid?'),m)),
+   el('div',{style:'margin-top:16px'},el('button',{class:'btn',onclick:()=>{if(!c.value)return c.focus();load({country:c.value,state:c.value==='US'?st.value:'',method:m.value})}},'Show what you need')))}
+ function upload(item,inp,bar,note){const f=inp.files[0];if(!f)return;if(f.size>50*1024*1024)return note.replaceChildren(el('div',{class:'note warn'},'Files can be up to 50 MB.'));
+  const x=new XMLHttpRequest();x.open('PUT',`/api/vendor/doc?type=${item.id}&name=${encodeURIComponent(f.name)}&${q()}`);bar.style.display='';
+  x.upload.onprogress=e=>{if(e.lengthComputable)bar.firstChild.style.width=Math.round(e.loaded/e.total*100)+'%'};
+  x.onload=()=>{let r={};try{r=JSON.parse(x.responseText)}catch(e){}if(r.ok)draw(r);else{bar.style.display='none';note.replaceChildren(el('div',{class:'note warn'},r.message||'The upload did not go through. Try again.'))}};
+  x.onerror=()=>{bar.style.display='none';note.replaceChildren(el('div',{class:'note warn'},'The upload did not go through. Try again.'))};x.send(f)}
+ function row(item){const inp=el('input',{type:'file',accept:'.pdf,.png,.jpg,.jpeg,.csv,.xlsx,.docx',style:'display:none'}),bar=el('div',{class:'pbar',style:'display:none'},el('i')),note=el('div'),[l,t]=LABEL[item.state];
+  inp.onchange=()=>upload(item,inp,bar,note);
+  return el('div',{class:'item',style:'align-items:flex-start;cursor:default'},el('div',{class:'t'},el('b',{},item.name),el('span',{class:'muted'},item.why),item.file?el('span',{class:'muted',style:'font-size:13px;display:block;margin-top:4px'},(item.file.source==='email'?'From your email: ':'')+item.file.name+' · '+item.file.at+(item.file.note?' · '+item.file.note:'')):null,bar,note),
+   el('span',{class:'tag '+t},l),item.state==='accepted'?null:el('button',{class:'btn sm sec',onclick:()=>inp.click()},item.file?'Replace':'Upload'),inp)}
+ function draw(d){if(d.needs_profile)return box.replaceChildren(el('h2',{},'Documents we need'),form(d));
+  const left=d.missing.length,checking=d.items.filter(i=>i.state==='received').length;
+  box.replaceChildren(el('div',{class:'row sp'},el('h2',{style:'margin:0'},'Documents we need'),el('button',{class:'btn sm sec',onclick:()=>box.replaceChildren(el('h2',{},'Documents we need'),form(d,true))},'Change details')),
+   el('p',{class:'sub',style:'margin:8px 0 14px'},!d.items.length?'Nothing is needed for how you are set up.':left?`${left} of ${d.items.length} still needed. Upload them here and we can pay you without asking again.`:checking?'Everything is in. We are checking it now.':'Everything is on file. Thank you.'),
+   d.items.length?el('div',{class:'card list'},...d.items.map(row)):null,el('p',{class:'muted',style:'font-size:13px'},'PDF, image, CSV, Excel or Word, up to 50 MB. Only Accounts Payable can open your files.'))}
+ load();return box}
 const sp=splash();let H=null,toured=false;(async()=>{ME=await api('/api/me');if(ME.auth)home();else signin()})();
 </script></body></html>
