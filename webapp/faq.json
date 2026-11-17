@@ -237,5 +237,48 @@
    "It replaces emailing to ask where your payment is.",
    "Every status comes straight from Orchestra's payment records."
   ]
+ },
+ {
+  "id": "threads",
+  "q": "How do I ask a colleague about an invoice?",
+  "keys": "thread discuss chat ask colleague approver message slack talk team conversation mention",
+  "steps": [
+   "Open the email or the invoice and press Discuss with the team, or open Threads and press New.",
+   "Tempo starts the thread with the facts from the records and adds the invoice's approver.",
+   "Type @ and a person's name to bring anyone else in.",
+   "If Slack is connected, each message is also posted there, and /tempo INV-12345 in Slack shows where an invoice stands."
+  ]
+ },
+ {
+  "id": "documents",
+  "q": "A vendor asked what documents we need. What do I do?",
+  "keys": "w9 w-9 w8 documents paperwork tax form bank letter voided check onboarding new vendor setup 590",
+  "steps": [
+   "Open the email. The Documents card on the right shows what this vendor has on file and what is missing.",
+   "The drafted reply already lists everything missing, in one message. Press Approve and send.",
+   "Vendors upload files on their Tempo page. Each one shows here as To check: press Accept, or Send back with a note.",
+   "To change which documents are needed, edit webapp/documents.json."
+  ]
+ },
+ {
+  "id": "auto-answer",
+  "q": "Can Tempo answer emails without us?",
+  "keys": "automatic auto answer send itself without person rule switch",
+  "steps": [
+   "Only if Finance switches it on, under Automations.",
+   "It answers only status questions about paid, sent, scheduled or approved invoices, from a contact on file, when every fact matches the records and nothing is flagged.",
+   "Everything else waits for a person. Replies Tempo sent itself are marked in the outbox."
+  ]
+ },
+ {
+  "id": "connections",
+  "q": "Where does Tempo get its data?",
+  "keys": "zendesk netsuite sync data connect live update middleware celigo source",
+  "steps": [
+   "Open Connections. It shows whether Zendesk and NetSuite are connected and when they last synced.",
+   "New emails come from Zendesk and invoice records from NetSuite, checked every few minutes. Sync now runs it straight away.",
+   "Replies go back through Zendesk on the same ticket, and approvals made in Tempo are written to NetSuite.",
+   "Without those connections Tempo runs on the sample data pack."
+  ]
  }
 ]
