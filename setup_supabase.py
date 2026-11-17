@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Create the Tempo sign-ins in Supabase Auth, one per active employee and one per vendor (their remittance email).
+"""Create the Tempo sign-ins in Supabase Auth, one per active employee and one per vendor contact on file.
 Run ONCE on a laptop, never on the server:   python3 setup_supabase.py          (safe to re-run; it updates instead of duplicating)
 Needs in .env:  SUPABASE_URL, SUPABASE_SECRET_KEY, SUPABASE_PUBLISHABLE_KEY.  DEMO_PASSWORD is generated and saved to .env if missing.
 The secret key stays in .env on this laptop. The website itself only needs the URL and the publishable key.
@@ -27,8 +27,9 @@ P = E.Pack(); accounts = []
 for e in P.employees:
     if str(e["isInactive"]).upper() in ("T", "TRUE"): continue
     accounts.append({"email": e["email"].lower(), "name": f"{e['firstName']} {e['lastName']}", "role": "ap" if e["department"] == "Finance" else "employee", "ref": e["internalId"]})
-for v in P.vendors:
-    if v.get("remittanceEmail"): accounts.append({"email": v["remittanceEmail"].lower(), "name": v["companyName"], "role": "vendor", "ref": v["internalId"]})
+staff = {a["email"] for a in accounts} | {e["email"].lower() for e in P.employees}
+for email, vid in sorted(P.contact_vendor.items()):        # every contact on file for a vendor, not only the remittance address
+    if email.lower() not in staff: accounts.append({"email": email.lower(), "name": P.vendor_by_id[vid]["companyName"], "role": "vendor", "ref": vid})
 
 existing, page = {}, 1
 while True:

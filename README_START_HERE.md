@@ -40,5 +40,7 @@ Full team guide: see the "NOVA x Orchestra: Team Guide" doc.
 - **Font:** Orchestra uses Degular, which is a licensed font. Put `Degular-Regular.woff2`, `Degular-Semibold.woff2` and `Degular-Bold.woff2` in `webapp/fonts/` and the site uses them; until then it falls back to Inter.
 - **Tests:** `python3 test_auth.py` should end with ALL PASS.
 
-- **Approving:** an approver can approve their own invoices on "My approvals". Tempo stores the sign-off (who, when) in `.state/approvals.jsonl` and Finance sees it under Approvals, ready to post. Tempo never edits the payment records. The file resets when a free Render instance restarts.
+- **Approving:** an approver approves their own invoices on "My approvals". The invoice becomes Approved everywhere in Tempo straight away (approver, Finance, the vendor's page, and the email about it gets a new drafted reply). Approvals are logged with who and when in `.state/approvals.jsonl`; the data pack CSV files are never rewritten. The log resets when a free Render instance restarts.
+- **Employees outside Finance** also get "My emails" (emails they sent, are copied on, or that are about their invoices) with the verdict, drafted reply and proof, read-only.
+- The helper is called **Harmony** (robot button, bottom right).
 - The landing page (`/`) now holds the sign-in itself; `/login` shows the same page.

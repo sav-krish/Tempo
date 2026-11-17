@@ -36,7 +36,7 @@ def pending_rows(P):
     for b in P.bills:
         if b["status"] not in ("Pending Approval", "Pending PO"): continue
         nm, em, inact = E.approver_for(b, P)
-        rows.append({"bill": b["tranId"], "vendor": b["entityName"], "amount": float(b["userTotal"]), "status": b["status"], "due": E.fdate(b["dueDate"]),
+        rows.append({"id": b["internalId"], "bill": b["tranId"], "vendor": b["entityName"], "amount": float(b["userTotal"]), "status": b["status"], "due": E.fdate(b["dueDate"]),
                      "age": (snap - dt.date.fromisoformat(b["tranDate"])).days, "past_due": max((snap - dt.date.fromisoformat(b["dueDate"])).days, 0),
                      "approver": nm, "email": em, "delegate_for": inact or ""})
     return rows
