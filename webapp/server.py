@@ -839,7 +839,8 @@ def topic_of(kind, ref):
     ref = str(ref or "").strip()
     if kind == "ticket" and ref.isdigit() and int(ref) in TK:
         t = TK[int(ref)]; o = BY[t["id"]]; v = verdict(o)
-        return {"kind": "ticket", "ref": t["id"], "label": t["subject"]}, f"Email from {t['via']['source']['from'].get('address', '')}. Tempo's call: {v['title']}. {v['why']}", []
+        who = [E.approver_for(P.bill_by_id[e["bill"]], P)[1].lower() for e in o["_evidence"] if "bill" in e and A.stage_of(P.bill_by_id[e["bill"]], P) == 0]
+        return {"kind": "ticket", "ref": t["id"], "label": t["subject"]}, f"Email from {t['via']['source']['from'].get('address', '')}. Tempo's call: {v['title'].rstrip('.')}. {v['why']}", [x for x in who if x]
     if kind in ("invoice", "auto") and ref:
         r = lookup(ref)
         if r["bills"]:
