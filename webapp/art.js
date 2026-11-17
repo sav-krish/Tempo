@@ -77,3 +77,42 @@ function harmony(o){let started=false;
   else say('bot',r.answer||'I do not have an answer for that.',rel)}
  inp.addEventListener('keydown',e=>e.key==='Enter'&&ask());document.addEventListener('keydown',e=>e.key==='Escape'&&close());
  document.body.append(fab,scrim,drawer);return{open,close,ask}}
+
+// ---- Sign-in moment: a player plucks the strings. Staff strum a rising chord across the strings; a vendor plucks one string twice.
+// The strings are drawn live: each is a curve whose middle swings with a decaying vibration, like a real plucked string.
+// The sound is synthesised in the browser (Karplus-Strong: a burst of noise fed through a short, slowly fading delay line), kept quiet.
+function pluckSound(ac,freq,when,vol){if(!ac)return;try{const sr=ac.sampleRate,len=Math.floor(sr*1.6),buf=ac.createBuffer(1,len,sr),d=buf.getChannelData(0),N=Math.round(sr/freq);
+ for(let i=0;i<N;i++)d[i]=(Math.random()*2-1)*(1-i/N*.3);for(let i=N;i<len;i++)d[i]=.4985*(d[i-N]+d[i-N-1]);
+ const s=ac.createBufferSource(),g=ac.createGain(),f=ac.createBiquadFilter();f.type='lowpass';f.frequency.value=3200;g.gain.value=vol;s.buffer=buf;s.connect(f).connect(g).connect(ac.destination);s.start(ac.currentTime+when)}catch(e){}}
+function pluck(role,name,go,ac){
+ if(matchMedia('(prefers-reduced-motion:reduce)').matches){location.href=go;return}
+ const staff=role!=='vendor',W=1000,H=600,NS='http://www.w3.org/2000/svg',xs=[230,320,410,500,590,680,770];
+ const notes=staff?[[2,220,0],[3,277.18,.16],[4,329.63,.32],[5,440,.48]]:[[3,329.63,0],[3,329.63,.62]];      // [string, pitch, start time]
+ const svgEl=document.createElementNS(NS,'svg');svgEl.setAttribute('viewBox',`0 0 ${W} ${H}`);svgEl.setAttribute('class','pl-svg');
+ const paths=xs.map((x,i)=>{const p=document.createElementNS(NS,'path');p.setAttribute('stroke','#ebfedc');p.setAttribute('stroke-width',i%2?2:2.8);p.setAttribute('fill','none');p.setAttribute('stroke-linecap','round');svgEl.append(p);return p});
+ const pegs=xs.map(x=>{const g=document.createElementNS(NS,'g');g.innerHTML=`<circle cx="${x}" cy="70" r="6" fill="#ebfedc" opacity=".55"/><circle cx="${x}" cy="530" r="6" fill="#ebfedc" opacity=".55"/>`;svgEl.append(g);return g});
+ const tip=document.createElementNS(NS,'circle');tip.setAttribute('r',13);tip.setAttribute('fill','#ebfedc');tip.setAttribute('opacity','0');svgEl.append(tip);
+ const glow=document.createElementNS(NS,'circle');glow.setAttribute('r',8);glow.setAttribute('fill','none');glow.setAttribute('stroke','#ebfedc');glow.setAttribute('opacity','0');svgEl.append(glow);
+ const first=(name||'').split(' ')[0];
+ const ov=el('div',{class:'pluck','aria-hidden':'true'},svgEl,el('div',{class:'pl-text'},el('div',{class:'pl-hi'},first?(staff?'Welcome back, ':'Welcome, ')+first:'Welcome'),el('div',{class:'pl-sub'},staff?'Opening your Tempo workspace':'Opening your invoices')));
+ document.body.append(ov);requestAnimationFrame(()=>ov.classList.add('on'));
+ const hits=notes.map(([s,f,t])=>({s,t:.35+t,f}));hits.forEach(h=>pluckSound(ac,h.f,h.t,staff?.22:.26));
+ const t0=performance.now(),END=staff?2.05:2.0;let done=false;
+ try{fetch(go,{credentials:'same-origin'})}catch(e){}       // warm the next page while the animation plays
+ const A=34,PULL=.22;
+ (function frame(now){const t=(now-t0)/1000;
+  xs.forEach((x,i)=>{let off=0;
+   hits.forEach(h=>{const dt=t-h.t,d=Math.abs(i-h.s);
+    if(h.s===i&&dt>-PULL&&dt<0)off-=A*(1+dt/PULL);                                   // the finger draws the string aside
+    if(dt>=0){const amp=(d===0?A:d===1?6:2)*Math.exp(-dt*(d===0?2.4:4)),w=2*Math.PI*(d===0?10:7.5);off+=(d===0?-amp:amp)*Math.cos(w*dt)}});   // release: it rings, neighbours hum
+   paths[i].setAttribute('d',`M${x},70 Q${x+off*2},300 ${x},530`)});
+  const cur=hits.find(h=>t-h.t>-PULL-.18&&t-h.t<.18);
+  if(cur){const dt=t-cur.t,x=xs[cur.s];let cx,op;
+   if(dt<-PULL){cx=x+30*(-dt-PULL)/.18-14;op=.95*(1-(-dt-PULL)/.18)}            // finger arrives on the string
+   else if(dt<0){cx=x-A*(1+dt/PULL)-14;op=.95}                                     // and pulls it
+   else{cx=x-A-14-60*dt;op=Math.max(0,.95-dt*6)}                                  // the string slips free; the finger moves on
+   tip.setAttribute('cx',cx);tip.setAttribute('cy',300);tip.setAttribute('opacity',op)}else tip.setAttribute('opacity',0);
+  const last=hits.filter(h=>t>=h.t).pop();if(last){const dt=t-last.t;glow.setAttribute('cx',xs[last.s]);glow.setAttribute('cy',300);glow.setAttribute('r',8+dt*260);glow.setAttribute('opacity',Math.max(0,.5-dt*.85))}
+  if(t>END-.45)ov.classList.add('out');
+  if(t<END)requestAnimationFrame(frame);else if(!done){done=true;location.href=go}})(t0);
+ ov.onclick=()=>{if(!done){done=true;location.href=go}}}
