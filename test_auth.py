@@ -32,6 +32,10 @@ check("wrong password is refused", a.login(ap, "wrong")[0] == 401 and a.req("/ap
 check("an email that is not in the records gets no access even with a valid password", Who().login("stranger@example.com")[0] == 403)
 check("an inactive employee gets no access", Who().login(gone)[0] == 403)
 
+x = Who(); r = x.req("/api/login", {"email": v1["remittanceEmail"], "password": "right", "as": "staff"}); check("a vendor who picks 'I work at Orchestra' is told to sign in as a vendor, and is not signed in", r[0] == 403 and J(r[1])["switch"] == "vendor" and x.req("/api/vendor/invoices", {})[0] == 401)
+x = Who(); r = x.req("/api/login", {"email": ap, "password": "right", "as": "vendor"}); check("staff who pick 'I'm a vendor' are told to use the staff side, and are not signed in", r[0] == 403 and J(r[1])["switch"] == "staff" and x.req("/api/tickets")[0] == 401)
+x = Who(); check("the right side signs in normally", x.req("/api/login", {"email": v1["remittanceEmail"], "password": "right", "as": "vendor"})[0] == 200 and Who().req("/api/login", {"email": ap, "password": "right", "as": "staff"})[0] == 200)
+
 f = Who(); check("Finance staff sign in", f.login(ap)[0] == 200 and J(f.req("/api/me")[1])["role"] == "ap")
 check("Finance staff see the whole workspace", all(f.req(p)[0] == 200 for p in ("/team", "/api/tickets", "/api/radar", "/api/automations")))
 check("Finance staff can preview any vendor", J(f.req("/api/vendor/invoices", {"as": v1["internalId"]})[1])["vendor"] == v1["companyName"])
