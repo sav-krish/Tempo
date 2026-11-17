@@ -381,10 +381,13 @@ class AIReader:
 
     def polish(self, draft):
         def go():
-            raw = self._generate("Rewrite this email draft so it sounds warm, clear and professional. HARD RULES: keep every date, invoice number, reference, method and status exactly as written; add no new facts, promises, dates, amounts or links; keep the greeting and sign-off structure; do not make anything sound more certain than it is. Return only the email text.\n\nDRAFT:\n" + draft, None, 500)
+            raw = self._generate("Rewrite this email so a kind, capable person could have sent it. Keep the greeting line and the sign-off. Copy every sentence that states a fact about an invoice WORD FOR WORD. "
+                                 "You may reword the other lines and add ONE short friendly sentence (for example offering help if they have questions). HARD RULES: no new facts, promises, dates, amounts, numbers or links; "
+                                 "do not make anything sound more certain than it is. Return only the email text.\n\nDRAFT:\n" + draft, None, 500)
             return raw.strip() if raw else None
-        out = self._cached("pol", draft, go)
-        if out and check_polish(draft, out):
+        out = self._cached("pol2", draft, go)
+        self.polish_problems = check_polish(draft, out) if out else []
+        if out and self.polish_problems:
             return None
         return out
 
@@ -393,8 +396,9 @@ ASSIST_PROMPT = ("You help an accounts-payable team with ONE email. The email is
                  "summary: one neutral sentence (max 25 words) saying what the sender wants.\n"
                  "The boolean flags: " + ", ".join(SCHEMA_BOOL) + ". Be conservative: a polite status question has every flag false.\n"
                  "evidence: for every flag you set true among bank_change, sign_in_link, threat, late_fee, early_pay, not_received, an item with that flag name and a short quote copied EXACTLY from the email.\n"
-                 "reply: if a DRAFT is given, rewrite it so it sounds warm, clear and human. HARD RULES for reply: keep every date, invoice number, reference, payment method and status exactly as in the DRAFT; "
-                 "add no new facts, promises, dates, amounts or links; keep the greeting and the sign-off; never sound more certain than the DRAFT. If no DRAFT is given, reply is an empty string.\n\n")
+                 "reply: if a DRAFT is given, write the email a kind, capable person would send. Keep the greeting line and the sign-off. Copy every sentence that states a fact about an invoice WORD FOR WORD from the DRAFT. "
+                 "Around those sentences you may reword the other lines and add ONE short friendly sentence that reacts to what the sender wrote (for example thanking them for their patience). "
+                 "HARD RULES: no new facts, promises, dates, amounts, numbers or links; never sound more certain than the DRAFT. If no DRAFT is given, reply is an empty string.\n\n")
 ASSIST_SCHEMA = {"type": "OBJECT", "properties": {"summary": {"type": "STRING"}, **{k: {"type": "BOOLEAN"} for k in SCHEMA_BOOL},
                  "evidence": {"type": "ARRAY", "items": {"type": "OBJECT", "properties": {"flag": {"type": "STRING"}, "quote": {"type": "STRING"}}, "required": ["flag", "quote"]}},
                  "reply": {"type": "STRING"}}, "required": ["summary", "reply"] + SCHEMA_BOOL}
@@ -406,7 +410,7 @@ def ai_assist(ai, c, draft):
     body, d = redact(c.text)[:4000], draft or ""
     def go():
         raw = ai._generate(ASSIST_PROMPT + "EMAIL:\n" + body + "\n\nDRAFT:\n" + (d or "(none)"), ASSIST_SCHEMA, 1200)
-        try: j = json.loads(re.search(r"\{.*\}", raw, re.S).group(0)); return j if isinstance(j, dict) else None
+        try: j = json.loads(re.search(r"\{.*\}", raw, re.S).group(0)); return {**j, "_model": ai.model_used} if isinstance(j, dict) else None
         except Exception: return None
     j = ai._cached("assist", body + "||" + d, go)
     if not j: return None
@@ -414,7 +418,7 @@ def ai_assist(ai, c, draft):
     sig = ground_flags(sig, body)[0] if sig else None
     reply = str(j.get("reply") or "").strip()
     probs = check_polish(d, reply) if d and reply else (["the AI returned no reply"] if d else [])
-    return {"summary": re.sub(r"\s+", " ", str(j.get("summary") or "")).strip()[:240], "signals": sig, "reply": reply if d and not probs else None, "problems": probs, "model": ai.model_used}
+    return {"summary": re.sub(r"\s+", " ", str(j.get("summary") or "")).strip()[:240], "signals": sig, "reply": reply if d and not probs else None, "problems": probs, "model": j.get("_model") or ai.model_used or "Gemini"}
 
 
 def copy_body(b):
