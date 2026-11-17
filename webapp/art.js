@@ -39,21 +39,21 @@ const SPLASH_MS=2700;
 
 // ---- Welcome tour: a few slides with pictures. Shown once per account, and any time someone asks Harmony for it.
 const TOURS={
- vendor:n=>[['track','Welcome'+(n?', '+n:'')+'!','Vendors used to email Orchestra to ask “where’s my payment?” and wait for someone to reply. Tempo fixes that: you can see the answer yourself, any time.'],
+ vendor:n=>[['track','Welcome'+(n?', '+n:'')+'!','This is where you check every invoice you have sent Orchestra.'],
   ['records','Every invoice, one page','Each invoice shows its stage, from Received to Paid, with the invoice date, the due date and the payment date once one exists.'],
   ['person','See why it says that','Open any invoice to see the reasons behind its status and the email we send at that stage. Every line comes from our payment records.'],
   ['bell','Hear from us first','Turn on email updates for the stages you care about and you never need to ask. Messages we send you also appear here, under Messages.'],
   ['mail','Ask Harmony','Harmony, the helper at the bottom right, answers questions and looks up your invoices. Ask it for “the tour” to see this again.']],
- employee:n=>[['mail','Welcome'+(n?', '+n:'')+'!','Invoices sit waiting for approval, so nobody can give the vendor a date, so the vendor emails. Tempo fixes that by showing you exactly what is waiting on you.'],
+ employee:n=>[['mail','Welcome'+(n?', '+n:'')+'!','Here you approve the invoices that are waiting on you.'],
   ['person','Approve in one click','My approvals lists your invoices, most urgent first. Approve one, or tick several. The vendor and Accounts Payable see it as Approved straight away.'],
   ['track','Open any invoice','See where it stands, its details, and any emails the vendor has already sent about it.'],
   ['records','Read the emails that involve you','My emails shows each email with a clear verdict, the reply being sent, and the proof behind it.'],
   ['bell','Ask Harmony','Harmony, at the bottom right, explains any step and looks up invoices waiting on you. Ask it for “the tour” to see this again.']],
- ap:n=>[['mail','Welcome'+(n?', '+n:'')+'!','“Where’s my payment?” emails pile up because invoices are stuck waiting for approval. Tempo answers the emails with proof and clears the approvals behind them.'],
+ ap:n=>[['mail','Welcome'+(n?', '+n:'')+'!','Your AP inbox, already sorted, with a reply drafted for each email.'],
   ['records','An inbox that is already worked out','Every email has a verdict, a reply written by Gemini from the payment records, and a checklist showing why. Nothing in a reply can differ from the records.'],
-  ['person','You approve, then you send','Edit if you like, then press Approve and send. The vendor gets it in Tempo, and by email when email is connected. Tempo never sends on its own.'],
+  ['person','You approve, then you send','Edit if you like, then press Approve and send. It goes back to the sender in the same email thread.'],
   ['track','Fix the cause','Approvals shows who is holding which invoices. Approvers sign in, see their own list, and approve there.'],
-  ['bell','Fewer emails next month','Automations builds daily reminders for approvers and stage updates for vendors, so fewer people need to ask.'],
+  ['bell','Fewer emails next month','Automations builds daily reminders for approvers and stage updates for vendors.'],
   ['team','Ask Harmony','Harmony, at the bottom right, answers how-to questions and looks up any invoice. Ask it for “the tour” to see this again.']]};
 function tour(role,name,key,force){let seen=false;try{seen=localStorage.getItem(key)==='1'}catch(e){}if(seen&&!force)return;const S=(TOURS[role]||TOURS.vendor)((name||'').split(' ')[0]);let i=0;
  const ov=el('div',{class:'ov',role:'dialog','aria-modal':'true','aria-label':'Welcome tour'}),close=()=>{ov.remove();try{localStorage.setItem(key,'1')}catch(e){}};
