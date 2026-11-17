@@ -1,0 +1,8 @@
+[
+ {"id": "w9", "name": "Form W-9", "why": "US vendors give their taxpayer ID so we can report payments to the IRS.", "when": {"country": ["US"]}},
+ {"id": "w8bene", "name": "Form W-8BEN-E", "why": "Vendors outside the US confirm their foreign status so no US tax is withheld.", "when": {"not_country": ["US", ""], "person": false}},
+ {"id": "w8ben", "name": "Form W-8BEN", "why": "Individuals outside the US confirm their foreign status so no US tax is withheld.", "when": {"not_country": ["US", ""], "person": true}},
+ {"id": "bank_letter", "name": "Bank letter or voided check", "why": "Confirms the account we pay into, on your bank's letterhead. We never take bank details from an email alone.", "when": {"method": ["ACH", "Wire"]}},
+ {"id": "vat", "name": "VAT registration", "why": "EU vendors show their VAT number so the invoice can be booked correctly.", "when": {"eu": true}},
+ {"id": "ca590", "name": "California Form 590", "why": "California-based vendors confirm they are exempt from state withholding.", "when": {"country": ["US"], "state": ["CA"]}}
+]
