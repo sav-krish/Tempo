@@ -43,5 +43,7 @@ S.file_attachments(t)
 check("a bank letter attached to an email is filed for AP to review", next(x for x in S.doc_status(vid)["items"] if x["id"] == "bank_letter")["state"] == "received")
 r = S.intake({"sender": v["remittanceEmail"], "subject": "New vendor setup", "body": "Hi, we just started working with you. What documents do you need from us to get paid? Do you need a W-9?"})
 check("an email asking what paperwork is needed shows the vendor's checklist next to it", r["ok"] and S.detail(r["items"][0]["id"])["docs"]["vendor_id"] == vid)
+o = S.BY[r["items"][0]["id"]]
+check("its reply is the list of what is still missing, not 'we could not find that invoice'", o["_rule"] == "documents" and o["output_type"] == "draft_reply" and "Form 590" in o["text"] and "could not find" not in o["text"])
 check("an ordinary status email does not", S.detail(P.tickets[-1]["id"])["docs"] is None)
 print("\nALL PASS" if ok else "\nSOME FAILED"); raise SystemExit(0 if ok else 1)

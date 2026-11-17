@@ -104,7 +104,7 @@ def evidence(o):
 
 
 def detail(tid):
-    t, o = TK[tid], BY[tid]
+    doc_override(TK[tid]); t, o = TK[tid], BY[tid]
     email = [{"who": ("requester" if c["author_id"] == t["requester_id"] else "Orchestra"), "public": c.get("public", True), "body": c["body"], "attachments": [a["file_name"] for a in c.get("attachments", [])]} for c in t["comments"]]
     sig = E.rule_signals(E.build_ctx(t, P), P)
     val = next(a["validator"] for a in AUDIT if a["ticket_id"] == tid)
@@ -150,7 +150,7 @@ WHY = {"status_paid": "The invoice is paid and the payment is in the records.", 
        "paid_not_received": "Our records say paid but the vendor says it did not arrive. A person must investigate.", "pending_to_approver": "The invoice is still waiting for approval, so there is no date to give. The approver is named in the note.",
        "records_conflict": "The records disagree with each other. A person must check before anyone replies.", "returned": "The payment was returned. A person must sort it out.", "unauthorized": "The sender is not a contact on file for this vendor.",
        "duplicate": "This repeats an email that is already being handled.", "machine": "This is an automated message.", "misrouted_ar": "This is a client paying us, which belongs to Accounts Receivable.", "misrouted_hr": "This is a payroll question, which belongs to HR.",
-       "no_reply": "It came from a no-reply address.", "no_request": "There is no question to answer.", "unresolved": "We could not tell which account this is about."}
+       "no_reply": "It came from a no-reply address.", "documents": "They are asking what paperwork we need. The reply lists exactly what is still missing for this vendor.", "no_request": "There is no question to answer.", "unresolved": "We could not tell which account this is about."}
 
 
 BUCKET = {"pending_to_approver": "approver", "fraud": "fraud"}
@@ -469,7 +469,30 @@ BILL_TICKETS = C.defaultdict(set)      # invoice id -> emails that mention it
 MY_TICKETS = C.defaultdict(set)        # employee email -> emails that involve them
 
 
+import documents as DOC
+DOCS = DOC.Store(A.STATE_DIR)
+
+
+def doc_status(vid):
+    v = P.vendor_by_id.get(str(vid)) or {}
+    return {**DOCS.checklist(vid, v.get("isPerson") == "T"), "vendor": v.get("companyName", ""), "vendor_id": str(vid)}
+
+
+def doc_override(t):
+    """An email asking what paperwork we need, with no invoice in it, gets the vendor's document checklist as its reply,
+    instead of 'we could not find that invoice'. The engine's own result is kept underneath for the record."""
+    o = BY[t["id"]]
+    if o.get("_rule") not in ("not_on_file", "no_request", "unresolved", "documents") or any("bill" in e for e in o["_evidence"]) or o["flags"]: return
+    c = E.build_ctx(t, P)
+    if not c.vendor_from_sender or not DOC.is_doc_email(t["subject"] + " " + " ".join(x["body"] for x in t["comments"])): return
+    st = doc_status(c.vendor_from_sender); v = P.vendor_by_id[c.vendor_from_sender]
+    BY[t["id"]] = {**o, "output_type": "draft_reply", "_rule": "documents", "_engine_rule": o.get("_engine_rule", o["_rule"]), "recipient": c.sender,
+                   "text": DOC.request_text(v["companyName"], st["missing"], A.SITE, st["needs_profile"]) if (st["missing"] or st["needs_profile"]) else
+                           f"Hello {v['companyName']} team,\n\nThank you for checking. We have everything we need on file to pay you.\n\nKind regards,\nAccounts Payable"}
+
+
 def index_ticket(t):
+    doc_override(t)
     c, o = E.build_ctx(t, P), BY[t["id"]]
     if c.emp: MY_TICKETS[c.sender].add(t["id"])
     for cc in c.cc_emails:
@@ -573,7 +596,7 @@ CATEGORY = {"status_paid": "Payment status: paid", "status_released": "Payment s
             "status_multi": "Payment status: several invoices", "not_on_file": "Invoice not on file", "not_on_file_linked": "Invoice not on file (asked before)", "holding_threat": "Escalation: threat",
             "holding_exec_cc": "Escalation: executive copied", "fraud": "Possible fraud", "early_or_fee": "Early payment or late fee", "paid_not_received": "Paid, but not received",
             "pending_to_approver": "Waiting on approver", "records_conflict": "Records disagree", "returned": "Payment returned", "unauthorized": "Sender not authorised", "duplicate": "Duplicate",
-            "machine": "Automated message", "misrouted_ar": "Wrong team: Accounts Receivable", "misrouted_hr": "Wrong team: payroll/HR", "no_reply": "No-reply sender", "no_request": "No request", "unresolved": "Unknown account"}
+            "machine": "Automated message", "misrouted_ar": "Wrong team: Accounts Receivable", "misrouted_hr": "Wrong team: payroll/HR", "documents": "Documents to get paid", "no_reply": "No-reply sender", "no_request": "No request", "unresolved": "Unknown account"}
 
 
 def bill_card(b):
@@ -952,15 +975,6 @@ def slack_command(raw, headers):
 
 
 # ----------------------------------------------------------------------------- documents vendors must have on file before they can be paid
-import documents as DOC
-DOCS = DOC.Store(A.STATE_DIR)
-
-
-def doc_status(vid):
-    v = P.vendor_by_id.get(str(vid)) or {}
-    return {**DOCS.checklist(vid, v.get("isPerson") == "T"), "vendor": v.get("companyName", ""), "vendor_id": str(vid)}
-
-
 def vendor_docs(body, who):
     vid = vendor_id(body, who)
     if not vid: return {"ok": False, "message": "Please sign in again."}
