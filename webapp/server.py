@@ -186,7 +186,7 @@ STEPS = ["Received", "Approved", "Scheduled", "Paid"]
 
 
 def ai_status():
-    return {"available": AI.available, "model": AI.models[0], "last_error": AI.last_error, "calls": AI.calls, "cache_hits": AI.cache_hits}
+    return {"available": AI.available, "model": AI.model_used or AI.models[0], "last_error": AI.last_error, "calls": AI.calls, "cache_hits": AI.cache_hits}
 
 
 def directory():
@@ -228,6 +228,46 @@ def ai_read(body):
     rules = E.rule_signals(c, P); q = (sig or {}).get("_quotes") or {}
     extra = [{"flag": k, "quote": q[k]} for k in E.RISK_FLAGS if sig and sig.get(k) and not rules.get(k) and k in q]
     return {"available": True, "summary": summ, "extra": extra, "dropped": len((sig or {}).get("_dropped") or []), "error": None if sig else AI.last_error}
+
+
+def ai_assist(body):
+    """Everything the AI adds to one email: its summary, any risk it spotted (with the exact quote), and its written reply (fact-checked)."""
+    tid = int(body["ticket_id"]); c, o = E.build_ctx(TK[tid], P), BY[tid]
+    if not AI.available: return {"available": False, "error": "No Gemini key is set on the server."}
+    r = E.ai_assist(AI, c, o["text"] if o["output_type"] == "draft_reply" else "")
+    if not r: return {"available": True, "ok": False, "error": AI.last_error or "The AI did not answer."}
+    rules, sig = E.rule_signals(c, P), r["signals"] or {}
+    q = sig.get("_quotes") or {}
+    extra = [{"flag": k, "quote": q[k]} for k in E.RISK_FLAGS if sig.get(k) and not rules.get(k) and k in q]
+    seen = [{"flag": k, "quote": q.get(k)} for k in E.RISK_FLAGS if sig.get(k) and rules.get(k)]
+    return {"available": True, "ok": True, "model": r["model"], "summary": r["summary"], "extra": extra, "confirmed": seen, "agree": not extra,
+            "reply": r["reply"], "problems": r["problems"], "is_reply": o["output_type"] == "draft_reply"}
+
+
+def ai_test():
+    import time
+    if not AI.available: return {"ok": False, "error": "No Gemini key is set on the server (GEMINI_API_KEY)."}
+    AI._down_until = 0; t = time.time(); out = AI._generate("Reply with the single word OK.", None, 20)
+    return {"ok": bool(out), "model": AI.model_used, "seconds": round(time.time() - t, 1), "error": None if out else AI.last_error, "calls": AI.calls, "cache_hits": AI.cache_hits}
+
+
+# Replies a person approved. They wait here for a person (or, later, an approved mail connection) to send. Tempo never sends.
+SENT_FILE = os.path.join(A.STATE_DIR, "approved_replies.jsonl")
+APPROVED_REPLIES = []
+if os.path.exists(SENT_FILE): APPROVED_REPLIES = [json.loads(l) for l in open(SENT_FILE)]
+
+
+def approve_reply(tid, text, source, who):
+    """A human-edited reply goes through the same fact checker as a machine draft: no date, reference or bank wording that is not in the records."""
+    o = BY[tid]; text = (text or o["text"] or "").strip()[:6000]
+    if o["output_type"] != "draft_reply" or not text: return None, []
+    probs = E.validate({**o, "text": text}, P) if text != o["text"] else []
+    if probs: return None, probs
+    d = {"ticket_id": tid, "to": o["recipient"], "subject": "Re: " + TK[tid]["subject"], "text": text, "source": source if source in ("gemini", "standard", "edited") else "standard",
+         "by": (who or {}).get("name") or "Reviewer", "at": dt.datetime.now().isoformat(timespec="minutes").replace("T", " "), "status": "Approved, ready to send"}
+    APPROVED_REPLIES[:] = [x for x in APPROVED_REPLIES if x["ticket_id"] != tid] + [d]
+    os.makedirs(A.STATE_DIR, exist_ok=True); open(SENT_FILE, "a").write(json.dumps(d) + "\n")
+    return d, []
 
 
 def polish(body):
@@ -443,12 +483,12 @@ def vendor_prefs(body, who=None):
 
 def automations():
     d, demo = memo("digests", lambda: A.approver_digests(P)), memo("demo", lambda: A.demo_events(P))
-    return {"reminders": [{k: g[k] for k in ("approver", "email", "count", "past_due", "subject", "text")} for g in d], "demo": demo, "signups": sum(1 for v in A.load_prefs().values() if v), "site": A.SITE, "live": LIVE_OUTBOX[:20]}
+    return {"reminders": [{k: g[k] for k in ("approver", "email", "count", "past_due", "subject", "text")} for g in d], "demo": demo, "signups": sum(1 for v in A.load_prefs().values() if v), "site": A.SITE, "live": LIVE_OUTBOX[:20], "replies": list(reversed(APPROVED_REPLIES))[:40]}
 
 
 VENDOR_OK = re.compile(r"^/($|vendor$|favicon\.ico$|art\.js$|app\.css$|theme\.css$|brand/|fonts/|api/vendor/)")
 PUBLIC = re.compile(r"^/($|login$|favicon\.ico$|art\.js$|app\.css$|theme\.css$|brand/|fonts/|api/login$|api/logout$|api/me$)")
-EMPLOYEE_OK = re.compile(r"^/(team$|api/my$|api/my/approve$|api/my/tickets$|api/my/invoice/[^/]+$|api/ticket/\d+$|api/help$|api/status$)")
+EMPLOYEE_OK = re.compile(r"^/(team$|api/my$|api/my/approve$|api/my/tickets$|api/my/invoice/[^/]+$|api/ticket/\d+$|api/ai_assist$|api/help$|api/status$)")
 PAGES = {"/": "landing.html", "/team": "index.html", "/vendor": "vendor.html", "/login": "landing.html"}
 TYPES = {".js": "text/javascript", ".css": "text/css", ".png": "image/png", ".svg": "image/svg+xml", ".woff2": "font/woff2", ".html": "text/html; charset=utf-8"}
 LOCAL = {"role": "ap", "id": "0", "email": "", "name": "Local demo", "title": "No sign-in configured"}
@@ -571,15 +611,23 @@ class H(BaseHTTPRequestHandler):
             if self.path == "/api/vendor/prefs": return self.send(200, vendor_prefs(body, w))
             if self.path == "/api/help": return self.send(200, A.help_answer(body.get("q"), P, AI, only_approver=w["email"] if w and w["role"] == "employee" else None))
             if self.path == "/api/portal": return self.send(200, portal(body))
+            if self.path == "/api/ai_assist":
+                if not can_see_ticket(w, int(body.get("ticket_id", 0))): return self.send(403, {"error": "Your account cannot see this."})
+                return self.send(200, ai_assist(body))
+            if self.path == "/api/ai_test": return self.send(200, ai_test())
             if self.path == "/api/ai_read": return self.send(200, ai_read(body))
             if self.path == "/api/polish": return self.send(200, polish(body))
             if self.path == "/api/triage": return self.send(200, live(body))
             if self.path == "/api/decision":
                 tid = int(body["ticket_id"]); dec = body["decision"]
                 if tid not in TK or dec not in ("approve", "edit", "reject"): return self.send(400, {"error": "bad decision"})
+                queued = None
+                if dec == "approve":
+                    queued, probs = approve_reply(tid, body.get("final_text"), body.get("source"), w)
+                    if probs: return self.send(200, {"ok": False, "problems": [str(x) for x in probs]})
                 d = {"ticket_id": tid, "decision": dec, "by": (w or {}).get("email", ""), "edited_text": (body.get("edited_text") or "")[:5000] if dec == "edit" else None, "at": dt.datetime.now().isoformat(timespec="seconds"), "rule": BY[tid]["_rule"]}
                 DECISIONS[tid] = d; open(DEC_FILE, "a").write(json.dumps(d) + "\n")
-                return self.send(200, {"ok": True, "stats": decisions_stats()})
+                return self.send(200, {"ok": True, "queued": bool(queued), "stats": decisions_stats()})
         except Exception as e:
             return self.send(400, {"error": str(e)})
         self.send(404, {"error": "not found"})

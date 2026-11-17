@@ -44,3 +44,6 @@ Full team guide: see the "NOVA x Orchestra: Team Guide" doc.
 - **Employees outside Finance** also get "My emails" (emails they sent, are copied on, or that are about their invoices) with the verdict, drafted reply and proof, read-only.
 - The helper is called **Harmony** (robot button, bottom right).
 - The landing page (`/`) now holds the sign-in itself; `/login` shows the same page.
+
+- **AI (Gemini) in every email:** opening an email makes one Gemini call that summarises it, flags risks (each flag must quote the email) and writes the reply. The reply is used only if every date, number and reference matches the record-built draft; otherwise the standard wording stays. Models are tried in order (`gemini-flash-lite-latest` first) and a model that is out of quota or overloaded is skipped. Results → "Test Gemini now" shows whether it is answering.
+- **Approve and queue to send:** Finance approves (or edits, then approves) a reply; a human edit is fact-checked too. Approved replies appear under Automations, ready to send. Tempo never sends email itself.
