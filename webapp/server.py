@@ -683,7 +683,7 @@ def intake(body):
 
 
 # ----------------------------------------------------------------------------- live sync (Zendesk, NetSuite, middleware push)
-import connectors as CX
+import connectors as CX, urllib.parse
 ZD, NS = CX.Zendesk(), CX.NetSuite()
 SYNC_KEY = os.environ.get("SYNC_KEY", "")
 SYNC_FILE = os.path.join(A.STATE_DIR, "sync.json")
@@ -808,6 +808,146 @@ def auto_answer(tids):
     return n
 
 
+# ----------------------------------------------------------------------------- threads: team conversations, each about one invoice, email or vendor
+# Replaces the side emails and DMs ("why is this one held?") with one thread per topic that anyone involved can read later.
+# The approver of an invoice is added to its thread automatically; @First Last adds anyone else. Mirrors to Slack when set up.
+THREAD_FILE = os.path.join(A.STATE_DIR, "threads.json")
+SEEN_FILE = os.path.join(A.STATE_DIR, "threads_seen.json")
+SLACK_HOOK, SLACK_SECRET = os.environ.get("SLACK_WEBHOOK_URL", ""), os.environ.get("SLACK_SIGNING_SECRET", "")
+def _load(f, d):
+    try: return json.load(open(f))
+    except Exception: return d
+THREADS, SEEN = _load(THREAD_FILE, []), _load(SEEN_FILE, {})
+
+
+def save_threads():
+    os.makedirs(A.STATE_DIR, exist_ok=True); json.dump(THREADS, open(THREAD_FILE, "w")); json.dump(SEEN, open(SEEN_FILE, "w"))
+
+
+def people():
+    return [{"email": e["email"].lower(), "name": f"{e['firstName']} {e['lastName']}", "title": e.get("title", ""), "dept": e.get("department", "")}
+            for e in P.employees if str(e.get("isInactive", "")).upper() not in ("T", "TRUE")]
+
+
+def mentions(text):
+    t = (text or "").lower()
+    return [p["email"] for p in people() if "@" + p["name"].lower() in t or "@" + p["email"] in t]
+
+
+def topic_of(kind, ref):
+    """Work out what a thread is about, and the facts Tempo opens it with."""
+    ref = str(ref or "").strip()
+    if kind == "ticket" and ref.isdigit() and int(ref) in TK:
+        t = TK[int(ref)]; o = BY[t["id"]]; v = verdict(o)
+        return {"kind": "ticket", "ref": t["id"], "label": t["subject"]}, f"Email from {t['via']['source']['from'].get('address', '')}. Tempo's call: {v['title']}. {v['why']}", []
+    if kind in ("invoice", "auto") and ref:
+        r = lookup(ref)
+        if r["bills"]:
+            b = r["bills"][0]; who = [b["approver_email"].lower()] if b["approver_email"] and b["step"] == 0 else []
+            fact = f"Invoice {b['invoice']} from {b['vendor']}, {b['status']}. " + (f"Waiting on {b['approver']} to approve. " if b["step"] == 0 else "") + (b["line"] or "") + (f" The vendor has emailed {len(b['emails'])} time(s) about it." if b["emails"] else "")
+            return {"kind": "invoice", "ref": b["id"], "label": f"{b['invoice']} · {b['vendor']}"}, fact, who
+        if r["vendors"]:
+            v = r["vendors"][0]; return {"kind": "vendor", "ref": v["id"], "label": v["name"]}, f"{v['name']}: {v['total']} invoices on file.", []
+    return {"kind": "general", "ref": "", "label": (ref or "General")[:80]}, "", []
+
+
+def can_see_thread(who, th):
+    return bool(who) and (who["role"] == "ap" or who.get("email") in th["people"])
+
+
+def slack_post(th, m):
+    if not SLACK_HOOK: return
+    link = f"{A.SITE}/team#threads/{th['id']}"
+    body = {"text": f"*{th['topic']['label']}* · {m['name']}: {m['text']}\n<{link}|Open in Tempo>"}
+    threading.Thread(target=CX._http, args=("POST", SLACK_HOOK), kwargs={"body": body, "timeout": 10}, daemon=True).start()
+
+
+def thread_post(th, who, text, source="tempo"):
+    text = (text or "").strip()[:4000]
+    if not text: return None
+    m = {"id": uuid.uuid4().hex[:10], "by": who.get("email", ""), "name": who.get("name") or "Someone", "at": _now(), "text": text, "source": source}
+    th["msgs"].append(m); th["updated"] = m["at"]
+    for e in mentions(text):
+        if e not in th["people"]: th["people"].append(e)
+    if who.get("email"): SEEN.setdefault(who["email"], {})[th["id"]] = len(th["msgs"])
+    save_threads()
+    if source != "slack":
+        try: slack_post(th, m)
+        except Exception: pass
+    return m
+
+
+def thread_new(body, who):
+    if not who or who["role"] not in ("ap", "employee"): return {"ok": False, "message": "Sign in again."}
+    topic, fact, auto = topic_of(body.get("kind") or "auto", body.get("ref"))
+    if topic["kind"] != "general":
+        old = next((t for t in THREADS if t["topic"]["kind"] == topic["kind"] and str(t["topic"]["ref"]) == str(topic["ref"]) and not t.get("resolved")), None)
+        if old:
+            if who.get("email") and who["email"] not in old["people"]: old["people"].append(who["email"])
+            if body.get("text"): thread_post(old, who, body["text"])
+            return {"ok": True, "id": old["id"]}
+    th = {"id": uuid.uuid4().hex[:10], "topic": topic, "by": who.get("email", ""), "at": _now(), "updated": _now(), "people": [x for x in [who.get("email")] + auto if x], "msgs": [], "resolved": False}
+    if fact: th["msgs"].append({"id": uuid.uuid4().hex[:10], "by": "", "name": "Tempo", "at": th["at"], "text": fact, "source": "tempo"})
+    THREADS.insert(0, th)
+    if body.get("text"): thread_post(th, who, body["text"])
+    else: save_threads()
+    return {"ok": True, "id": th["id"]}
+
+
+def thread_list(who):
+    seen = SEEN.get((who or {}).get("email", ""), {})
+    out = []
+    for t in THREADS:
+        if not can_see_thread(who, t): continue
+        last = t["msgs"][-1] if t["msgs"] else None
+        unread = sum(1 for m in t["msgs"][seen.get(t["id"], 0):] if m["by"] != who.get("email"))
+        out.append({"id": t["id"], "topic": t["topic"], "updated": t["updated"], "resolved": t["resolved"], "count": len(t["msgs"]), "unread": unread if who.get("email") else 0,
+                    "last": {"name": last["name"], "text": last["text"][:140]} if last else None, "people": len(t["people"])})
+    out.sort(key=lambda x: x["updated"], reverse=True); out.sort(key=lambda x: x["resolved"])      # open threads first, newest first
+    return {"threads": out, "unread": sum(x["unread"] for x in out), "people": people(), "slack": bool(SLACK_HOOK)}
+
+
+def thread_get(tid, who):
+    th = next((t for t in THREADS if t["id"] == tid), None)
+    if not th or not can_see_thread(who, th): return None
+    if who.get("email") and th["msgs"]: SEEN.setdefault(who["email"], {})[tid] = len(th["msgs"]); save_threads()
+    names = {p["email"]: p["name"] for p in people()}
+    return {**th, "people": [{"email": e, "name": names.get(e, e)} for e in th["people"]]}
+
+
+def thread_act(body, who):
+    th = next((t for t in THREADS if t["id"] == body.get("id")), None)
+    if not th or not can_see_thread(who, th): return {"ok": False}
+    if "resolved" in body: th["resolved"] = bool(body["resolved"]); thread_post(th, who, "Marked this resolved." if th["resolved"] else "Reopened this.")
+    elif body.get("add"):
+        e = body["add"].lower()
+        if e in {p["email"] for p in people()} and e not in th["people"]: th["people"].append(e); save_threads()
+    else: thread_post(th, who, body.get("text"))
+    return {"ok": True, **thread_get(th["id"], who)}
+
+
+def slack_command(raw, headers):
+    """/tempo in Slack. Checked with Slack's signing secret. '/tempo INV-95020' shows where an invoice stands;
+    '/tempo note INV-95020 text' adds a note to that invoice's thread in Tempo."""
+    ts = headers.get("X-Slack-Request-Timestamp", "0")
+    sig = "v0=" + hmac.new(SLACK_SECRET.encode(), f"v0:{ts}:".encode() + raw, hashlib.sha256).hexdigest()
+    if not SLACK_SECRET or not ts.isdigit() or abs(time.time() - int(ts)) > 300 or not hmac.compare_digest(sig, headers.get("X-Slack-Signature", "")):
+        return 401, {"text": "Not signed by Slack."}
+    f = dict(urllib.parse.parse_qsl(raw.decode()))
+    words = (f.get("text") or "").strip().split(None, 2)
+    if not words or words[0].lower() == "help":
+        return 200, {"response_type": "ephemeral", "text": "`/tempo INV-95020` shows where an invoice stands. `/tempo note INV-95020 your note` adds a note to its thread in Tempo."}
+    if words[0].lower() == "note" and len(words) == 3:
+        r = thread_new({"kind": "invoice", "ref": words[1]}, {"role": "ap", "email": "", "name": "Tempo"})
+        th = next(t for t in THREADS if t["id"] == r["id"])
+        thread_post(th, {"email": "", "name": (f.get("user_name") or "Slack") + " (Slack)"}, words[2], source="slack")
+        return 200, {"response_type": "in_channel", "text": f"Added to the {th['topic']['label']} thread in Tempo."}
+    r = lookup(" ".join(words))
+    if not r["bills"]: return 200, {"response_type": "ephemeral", "text": f"Nothing in the records matches “{' '.join(words)}”."}
+    b = r["bills"][0]; stage = (A.STAGES[b["step"]] if b["step"] is not None else "Needs a person")
+    return 200, {"response_type": "ephemeral", "text": f"*{b['invoice']}* · {b['vendor']} · {stage}\n{b['line'] or 'A person needs to check the records.'}" + (f"\nWaiting on {b['approver']}." if b["step"] == 0 else "")}
+
+
 def approved_queue():
     return {"items": sorted(({"bill": v["row"]["bill"], "vendor": v["row"]["vendor"], "amount": v["row"]["amount"], "by": v["name"], "at": v["at"][:16].replace("T", " ")} for v in APPROVED.values()), key=lambda x: x["at"], reverse=True)}
 
@@ -926,8 +1066,8 @@ def automations():
 
 
 VENDOR_OK = re.compile(r"^/($|vendor$|favicon\.ico$|art\.js$|app\.css$|theme\.css$|brand/|fonts/|api/vendor/)")
-PUBLIC = re.compile(r"^/($|login$|favicon\.ico$|art\.js$|app\.css$|theme\.css$|brand/|fonts/|api/login$|api/logout$|api/me$|api/sync/push$)")
-EMPLOYEE_OK = re.compile(r"^/(team$|api/my$|api/my/approve$|api/my/tickets$|api/my/invoice/[^/]+$|api/ticket/\d+$|api/ai_assist$|api/help$|api/status$)")
+PUBLIC = re.compile(r"^/($|login$|favicon\.ico$|art\.js$|app\.css$|theme\.css$|brand/|fonts/|api/login$|api/logout$|api/me$|api/sync/push$|api/slack/command$)")
+EMPLOYEE_OK = re.compile(r"^/(team$|api/threads(/new|/post|/[0-9a-f]+)?$|api/my$|api/my/approve$|api/my/tickets$|api/my/invoice/[^/]+$|api/ticket/\d+$|api/ai_assist$|api/help$|api/status$)")
 PAGES = {"/": "landing.html", "/team": "index.html", "/vendor": "vendor.html", "/login": "landing.html"}
 TYPES = {".js": "text/javascript", ".css": "text/css", ".png": "image/png", ".svg": "image/svg+xml", ".woff2": "font/woff2", ".html": "text/html; charset=utf-8"}
 LOCAL = {"role": "ap", "id": "0", "email": "", "name": "Local demo", "title": "No sign-in configured"}
@@ -1030,6 +1170,10 @@ class H(BaseHTTPRequestHandler):
                 return self.send(200, data, TYPES.get(os.path.splitext(f)[1], "application/octet-stream"), cache=p.startswith(("/fonts/", "/brand/")) or "v=" in self.path)
         if p == "/favicon.ico": return self.send(200, open(os.path.join(ROOT, "webapp", "brand", "logo.png"), "rb").read(), "image/png", cache=True)
         if p == "/api/connections": return self.send(200, connections())
+        if p == "/api/threads": return self.send(200, thread_list(w))
+        if p.startswith("/api/threads/"):
+            d = thread_get(p.rsplit("/", 1)[1], w)
+            return self.send(200, d) if d else self.send(403, {"error": "You are not in this thread."})
         if p == "/api/automations": return self.send(200, automations())
         if p == "/api/tickets": return self.send(200, {"tickets": [ticket_row(t) for t in P.tickets], "stats": decisions_stats(), "has_key": bool(KEY), "workload": workload(), "me": (w or {}).get("email", ""),
                                                       "key_pct": round(100 * sum(1 for t in P.tickets if match(t["id"])) / len(P.tickets), 1) if KEY else None})
@@ -1057,7 +1201,9 @@ class H(BaseHTTPRequestHandler):
         try:
             n = int(self.headers.get("Content-Length", 0))
             if n > 8_000_000: return self.send(413, {"error": "That file is too big."})
-            body = json.loads(self.rfile.read(n) or b"{}"); w = self.who()
+            raw = self.rfile.read(n)
+            if self.path == "/api/slack/command": return self.send(*slack_command(raw, self.headers))
+            body = json.loads(raw or b"{}"); w = self.who()
             if self.path == "/api/login":
                 if not AUTH_ON: return self.send(200, {"ok": True, "go": "/team"})
                 code, out, sess = login(body, self.headers.get("X-Forwarded-For", self.client_address[0]).split(",")[0].strip())
@@ -1067,6 +1213,8 @@ class H(BaseHTTPRequestHandler):
             if self.path == "/api/sync/push": return self.send(*sync_push(body, self.headers.get("X-Tempo-Key")))
             if self.path == "/api/sync/now": return self.send(200, {"ok": True, "result": sync_all(), **connections()})
             if self.path == "/api/settings": return self.send(200, save_settings(body, w))
+            if self.path == "/api/threads/new": return self.send(200, thread_new(body, w))
+            if self.path == "/api/threads/post": return self.send(200, thread_act(body, w))
             if self.path == "/api/owner": return self.send(200, set_owner(body, w))
             if self.path == "/api/my/approve": return self.send(200, my_approve(body, w))
             if self.path == "/api/intake": return self.send(200, intake(body))
