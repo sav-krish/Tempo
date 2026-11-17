@@ -254,7 +254,7 @@ import urllib.request, urllib.error, time
 SB_URL, SB_PUB = os.environ.get("SUPABASE_URL", "").rstrip("/"), os.environ.get("SUPABASE_PUBLISHABLE_KEY", "")
 AUTH_ON = bool(SB_URL and SB_PUB)
 SESSION_HOURS = 12
-VENDOR_LOGIN = {v["remittanceEmail"].lower(): v["internalId"] for v in P.vendors if v.get("remittanceEmail")}
+VENDOR_LOGIN = {k.lower(): v for k, v in P.contact_vendor.items() if k.lower() not in P.emp_by_email}      # every contact on file for a vendor may sign in
 
 
 def identity(email):
@@ -297,9 +297,13 @@ def login(body, ip):
     if len(_tries[ip]) >= 8: return 429, {"ok": False, "message": "Too many tries. Wait a few minutes."}, None
     _tries[ip].append(now)
     email, pw = (body.get("email") or "").strip().lower(), body.get("password") or ""
-    bad = (401, {"ok": False, "message": "That email and password do not match."}, None)
+    bad = (401, {"ok": False, "message": "That email and password do not match. Check the email is typed exactly as it is on file."}, None)
     if not email or not pw: return bad
-    try: verified = sb_password_login(email, pw).lower()
+    try:
+        try: verified = sb_password_login(email, pw).lower()
+        except urllib.error.HTTPError as e:
+            if e.code not in (400, 401, 403, 422) or pw == pw.strip(): raise
+            verified = sb_password_login(email, pw.strip()).lower()          # a pasted password often carries a stray space
     except urllib.error.HTTPError as e: return bad if e.code in (400, 401, 403, 422) else (502, {"ok": False, "message": "Sign-in service is not responding. Try again."}, None)
     except Exception: return 502, {"ok": False, "message": "Sign-in service is not responding. Try again."}, None
     who = identity(verified)
@@ -307,15 +311,37 @@ def login(body, ip):
     return 200, {"ok": True, "role": who["role"], "go": "/vendor" if who["role"] == "vendor" else "/team"}, make_session(who)
 
 
-# Approvals made in Tempo. Tempo never edits Orchestra's records (case rule), so an approval here is a signed, timestamped request
-# that Accounts Payable posts in the finance system. It is stored in Tempo's own file, not in the data pack.
+# Approvals made in Tempo. Tempo is the place approvals happen: there is no other finance system connected.
+# The data pack files on disk are never rewritten. Each approval is a signed, timestamped line in Tempo's own log, and the
+# running app treats that invoice as Approved everywhere (approver's list, Finance, the vendor's page, the email it relates to).
 APPR_FILE = os.path.join(A.STATE_DIR, "approvals.jsonl")
-APPROVED = {}
-if os.path.exists(APPR_FILE):
-    for l in open(APPR_FILE):
-        d = json.loads(l)
-        if d.get("undo"): APPROVED.pop(d["bill"], None)
-        else: APPROVED[d["bill"]] = d
+APPROVED, ORIG, LIVE_OUTBOX = {}, {}, []
+BILL_TICKETS = C.defaultdict(set)      # invoice id -> emails that mention it
+MY_TICKETS = C.defaultdict(set)        # employee email -> emails that involve them
+for _t in P.tickets:
+    _c, _o = E.build_ctx(_t, P), BY[_t["id"]]
+    if _c.emp: MY_TICKETS[_c.sender].add(_t["id"])
+    for _cc in _c.cc_emails:
+        if _cc in P.emp_by_email: MY_TICKETS[_cc].add(_t["id"])
+    for _b in ([P.bill_by_id[e["bill"]] for e in _o["_evidence"] if "bill" in e] or _c.bill_hits):
+        BILL_TICKETS[_b["internalId"]].add(_t["id"])
+        if A.stage_of(_b, P) == 0: MY_TICKETS[E.approver_for(_b, P)[1].lower()].add(_t["id"])
+
+
+def set_approved(bid, on):
+    """Flip one invoice between waiting and approved inside the running app, then refresh everything that depends on it."""
+    b = P.bill_by_id[bid]
+    if on and bid not in ORIG:
+        ORIG[bid] = (b["status"], b["approvalStatus"])
+        b["approvalStatus"] = "Approved"
+        if b["status"] == "Pending Approval": b["status"] = "Open"       # a Pending PO invoice still needs its purchase order
+    elif not on and bid in ORIG:
+        b["status"], b["approvalStatus"] = ORIG.pop(bid)
+    for k in ("digests", "radar", "demo", "proactive", "directory"): _memo.pop(k, None)
+    for tid in BILL_TICKETS[bid]:                                          # the email about this invoice now gets a new answer
+        res, aud = E.run([TK[tid]], P); BY[tid] = res[0]
+        RESULTS[next(i for i, r in enumerate(RESULTS) if r["ticket_id"] == tid)] = res[0]
+        AUDIT[next(i for i, r in enumerate(AUDIT) if r["ticket_id"] == tid)] = aud[0]
 
 
 def my_group(who):
@@ -324,29 +350,58 @@ def my_group(who):
 
 def my_work(who):
     g = my_group(who)
-    bills = [{**b, "approved": (APPROVED.get(b["bill"]) or {}).get("at")} for b in (g["bills"] if g else [])]
+    bills = [{**b, "approved": None} for b in (g["bills"] if g else [])] + [{**v["row"], "approved": v["at"][:16].replace("T", " ")} for v in APPROVED.values() if v["by"] == who["email"]]
+    for b in bills: b["emails"] = len(BILL_TICKETS[b["id"]])
     left = [b for b in bills if not b["approved"]]
-    return {"name": who["name"], "title": who["title"], "total": len(bills), "count": len(left), "done": len(bills) - len(left), "past_due": sum(1 for b in left if b["past_due"]),
+    return {"name": who["name"], "title": who["title"], "emails": len(MY_TICKETS[who["email"]]), "total": len(bills), "count": len(left), "done": len(bills) - len(left), "past_due": sum(1 for b in left if b["past_due"]),
             "amount": round(sum(b["amount"] for b in left)), "oldest": max([b["age"] for b in left] or [0]), "bills": bills}
 
 
 def my_approve(body, who):
-    """An approver signs off (or takes back) invoices that are waiting on THEM. Anything else in the request is ignored."""
-    g = my_group(who); mine = {b["bill"] for b in (g["bills"] if g else [])}
-    want = [x for x in (body.get("bills") or []) if x in mine][:200]
-    undo = bool(body.get("undo")); os.makedirs(A.STATE_DIR, exist_ok=True)
+    """An approver approves (or takes back) invoices that are waiting on THEM. Anything else in the request is ignored."""
+    g = my_group(who); mine = {b["id"]: b for b in (g["bills"] if g else [])}
+    undo = bool(body.get("undo")); os.makedirs(A.STATE_DIR, exist_ok=True); n = 0
     with open(APPR_FILE, "a") as f:
-        for bill in want:
-            d = {"bill": bill, "by": who["email"], "name": who["name"], "at": dt.datetime.now().isoformat(timespec="seconds"), "undo": undo}
-            if undo: APPROVED.pop(bill, None)
-            else: APPROVED[bill] = d
-            f.write(json.dumps(d) + "\n")
-    return {"ok": True, "changed": len(want), **my_work(who)}
+        for bid in (body.get("bills") or [])[:200]:
+            if undo and bid in APPROVED and APPROVED[bid]["by"] == who["email"]:
+                d = {"bill": bid, "by": who["email"], "undo": True, "at": dt.datetime.now().isoformat(timespec="seconds")}; APPROVED.pop(bid); set_approved(bid, False)
+            elif not undo and bid in mine:
+                d = {"bill": bid, "by": who["email"], "name": who["name"], "at": dt.datetime.now().isoformat(timespec="seconds"), "undo": False, "row": mine[bid]}; APPROVED[bid] = d; set_approved(bid, True)
+                b = P.bill_by_id[bid]
+                if "approved" in A.load_prefs().get(str(b["entity"]), []) and A.stage_of(b, P) == 1:       # the vendor asked to hear about this stage
+                    note = A.vendor_notice(b, P, "approved")
+                    if note: LIVE_OUTBOX.insert(0, {**note, "status": "DRAFT - not sent", "at": d["at"][:16].replace("T", " ")})
+            else: continue
+            f.write(json.dumps(d) + "\n"); n += 1
+    return {"ok": True, "changed": n, **my_work(who)}
+
+
+def can_see_ticket(who, tid):
+    return bool(who) and (who["role"] == "ap" or (who["role"] == "employee" and tid in MY_TICKETS[who["email"]]))
+
+
+def my_tickets(who):
+    rows = []
+    for t in P.tickets:
+        if t["id"] not in MY_TICKETS[who["email"]]: continue
+        c = E.build_ctx(t, P)
+        rows.append({**ticket_row(t), "mine": "You sent this" if c.sender == who["email"] else "You are copied" if who["email"] in c.cc_emails else "About an invoice on your list"})
+    return {"tickets": rows}
+
+
+def my_invoice(who, bid):
+    """Everything an approver needs about ONE invoice that is, or was, waiting on them. Refused for any other invoice."""
+    row = next((b for b in my_work(who)["bills"] if b["id"] == bid), None)
+    if not row: return None
+    b = P.bill_by_id[bid]; line, _, _ = E.line_for(b, P)
+    tix = [{**ticket_row(TK[i]), "verdict": verdict(BY[i])["title"]} for i in sorted(BILL_TICKETS[bid]) if i in TK]
+    return {**row, "invoice": b["tranId"], "date": E.fdate(b["tranDate"]), "step": A.stage_of(b, P), "steps": A.STAGES, "line": line, "po": b.get("poNumber") or "", "memo": b.get("memo") or "", "entity": b.get("subsidiary") or "", "status": b["status"], "tickets": tix,
+            "needs_po": bool(row["approved"]) and b["status"] == "Pending PO",
+            "why": (f"This invoice is {row['past_due']} days past its due date. " if row["past_due"] else f"This invoice has been waiting {row['age']} days. ") + ("The vendor has already emailed to ask about it. " if tix else "") + "Until you approve it, the payment cannot be scheduled and nobody can give the vendor a date."}
 
 
 def approved_queue():
-    rows = {r["bill"]: r for r in A.pending_rows(P)}
-    return {"items": sorted(({"bill": k, "vendor": rows[k]["vendor"], "amount": rows[k]["amount"], "by": v["name"], "at": v["at"][:16].replace("T", " ")} for k, v in APPROVED.items() if k in rows), key=lambda x: x["at"], reverse=True)}
+    return {"items": sorted(({"bill": v["row"]["bill"], "vendor": v["row"]["vendor"], "amount": v["row"]["amount"], "by": v["name"], "at": v["at"][:16].replace("T", " ")} for v in APPROVED.values()), key=lambda x: x["at"], reverse=True)}
 
 
 def vendor_login(body):
@@ -388,12 +443,12 @@ def vendor_prefs(body, who=None):
 
 def automations():
     d, demo = memo("digests", lambda: A.approver_digests(P)), memo("demo", lambda: A.demo_events(P))
-    return {"reminders": [{k: g[k] for k in ("approver", "email", "count", "past_due", "subject", "text")} for g in d], "demo": demo, "signups": sum(1 for v in A.load_prefs().values() if v), "site": A.SITE}
+    return {"reminders": [{k: g[k] for k in ("approver", "email", "count", "past_due", "subject", "text")} for g in d], "demo": demo, "signups": sum(1 for v in A.load_prefs().values() if v), "site": A.SITE, "live": LIVE_OUTBOX[:20]}
 
 
 VENDOR_OK = re.compile(r"^/($|vendor$|favicon\.ico$|art\.js$|app\.css$|theme\.css$|brand/|fonts/|api/vendor/)")
 PUBLIC = re.compile(r"^/($|login$|favicon\.ico$|art\.js$|app\.css$|theme\.css$|brand/|fonts/|api/login$|api/logout$|api/me$)")
-EMPLOYEE_OK = re.compile(r"^/(team$|api/my$|api/my/approve$|api/help$|api/status$)")
+EMPLOYEE_OK = re.compile(r"^/(team$|api/my$|api/my/approve$|api/my/tickets$|api/my/invoice/[^/]+$|api/ticket/\d+$|api/help$|api/status$)")
 PAGES = {"/": "landing.html", "/team": "index.html", "/vendor": "vendor.html", "/login": "landing.html"}
 TYPES = {".js": "text/javascript", ".css": "text/css", ".png": "image/png", ".svg": "image/svg+xml", ".woff2": "font/woff2", ".html": "text/html; charset=utf-8"}
 LOCAL = {"role": "ap", "id": "0", "email": "", "name": "Local demo", "title": "No sign-in configured"}
@@ -407,6 +462,12 @@ def warm():
     for n, f in (("radar", radar), ("proactive", proactive), ("directory", directory), ("redteam", redteam)):
         try: memo(n, f)
         except Exception: pass
+if os.path.exists(APPR_FILE):
+    for _l in open(APPR_FILE):
+        _d = json.loads(_l)
+        if _d.get("undo"):
+            if APPROVED.pop(_d["bill"], None): set_approved(_d["bill"], False)
+        elif _d["bill"] in P.bill_by_id: APPROVED[_d["bill"]] = _d; set_approved(_d["bill"], True)
 threading.Thread(target=warm, daemon=True).start()
 
 
@@ -476,7 +537,13 @@ class H(BaseHTTPRequestHandler):
         if p == "/api/tickets": return self.send(200, {"tickets": [ticket_row(t) for t in P.tickets], "stats": decisions_stats(), "has_key": bool(KEY),
                                                       "key_pct": round(100 * sum(1 for t in P.tickets if match(t["id"])) / len(P.tickets), 1) if KEY else None})
         m = re.fullmatch(r"/api/ticket/(\d+)", p)
-        if m and int(m.group(1)) in TK: return self.send(200, detail(int(m.group(1))))
+        if m and int(m.group(1)) in TK:
+            if not can_see_ticket(w, int(m.group(1))): return self.send(403, {"error": "Your account cannot see this."})
+            return self.send(200, {**detail(int(m.group(1))), "readonly": w["role"] != "ap"})
+        if p == "/api/my/tickets": return self.send(200, my_tickets(w))
+        if p.startswith("/api/my/invoice/"):
+            d = my_invoice(w, p.rsplit("/", 1)[1])
+            return self.send(200, d) if d else self.send(403, {"error": "That invoice is not waiting on you."})
         if p == "/api/status": return self.send(200, ai_status())
         if p == "/api/directory": return self.send(200, memo("directory", directory))
         if p == "/theme.css": return self.send(200, open(os.path.join(ROOT, "webapp", "theme.css"), "rb").read(), "text/css")
