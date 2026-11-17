@@ -14,7 +14,7 @@ check("no reminder is addressed to an inactive employee", not any(g["email"].low
 check("reminder contains no bank wording", not any("routing" in g["text"].lower() or "account number" in g["text"].lower() for g in D))
 snap = A.snapshot(P)
 check("no change in the records -> nothing queued", A.detect(P, snap, everyone=True) == [])
-pend = next(b for b in P.bills if A.stage_of(b, P) == 0); sched = next(b for b in P.bills if A.stage_of(b, P) == 2); paid = next(b for b in P.bills if A.stage_of(b, P) == 3)
+pend = next(b for b in P.bills if A.stage_of(b, P) == 0); sched = next(b for b in P.bills if A.stage_of(b, P) == 2); paid = next(b for b in P.bills if A.stage_of(b, P) == 4); sent = next(b for b in P.bills if A.stage_of(b, P) == 3)
 s2 = dict(snap); del s2[pend["internalId"]]
 ev = A.detect(P, s2, prefs={})
 check("a new invoice alerts its approver right away", len(ev) == 1 and ev[0]["type"] == "new_invoice" and pend["tranId"] in ev[0]["text"] and "/team" in ev[0]["text"])
@@ -27,6 +27,9 @@ check("vendor notice never names the approver", E.approver_for(pend, P)[0] not i
 s3 = dict(snap); s3[sched["internalId"]] = 1; s3[paid["internalId"]] = 2
 ev = A.detect(P, s3, prefs={str(sched["entity"]): ["scheduled"], str(paid["entity"]): ["scheduled"]})
 check("stage change notifies only for the stages the vendor chose", [e["event"] for e in ev if e["type"] == "vendor_notice"] == ["scheduled"] or sched["entity"] == paid["entity"])
+ev = A.detect(P, {**snap, sent["internalId"]: 2}, everyone=True)
+check("a payment that was released but not settled is announced as 'sent', never as 'paid'", [e["event"] for e in ev if e["type"] == "vendor_notice"] == ["sent"] and "was paid" not in ev[0]["subject"].lower())
+check("every dated stage shows the date from its own record", A.key_date(sched, P)[1] in E.line_for(sched, P)[0] and A.key_date(paid, P)[1] in E.line_for(paid, P)[0] and A.key_date(pend, P) is None)
 check("sign-ups are saved and unknown events are ignored", A.save_prefs(123, ["paid", "hack"]) == ["paid"] and A.load_prefs()["123"] == ["paid"])
 check("demo simulation produces alerts and notices", {e["type"] for e in A.demo_events(P)} == {"new_invoice", "vendor_notice"})
 h = A.help_answer("vendor wants to change their bank account", P)
