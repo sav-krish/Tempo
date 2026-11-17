@@ -8,9 +8,9 @@ import payment_status_copilot as C, score as S, redteam as R
 ai = C.AIReader(cache_dir=".llm_cache", throttle=0.3)
 if not ai.available: sys.exit("No GEMINI_API_KEY. Copy .env.example to .env and paste the key.")
 print("1) Connectivity ...", end=" ")
-ping = ai._generate("Reply with the single word OK.", None, 10)
+ping = ai._generate("Reply with the single word OK.", None, 20)
 if not ping: sys.exit(f"FAILED ({ai.last_error}). Check internet / key / model name (set COPILOT_MODEL in .env). Nothing else was run.")
-print("OK, model", ai.models[0], "replied:", ping.strip()[:20])
+print("OK, model", ai.model_used, "replied:", ping.strip()[:20])
 
 P = C.Pack(); key = {k["ticket_id"]: k for k in json.load(open(os.path.join(C.find_data_dir(), "answer_key.json")))}
 def score(res):

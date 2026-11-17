@@ -88,4 +88,12 @@ win = "Hello A,\n\nInvoice X-1: approved; normally paid within 5 to 10 business 
 check("polish that drops the 5-to-10-day window is rejected", C.check_polish(win, win.replace("5 to 10 business days", "a few days")) != [])
 f = Fake([good_p]); check("polish() returns the text when safe", f.polish(orig) == good_p)
 f = Fake([good_p.replace("October 22", "October 23")]); check("polish() returns None when a fact changed", f.polish(orig) is None)
+# combined call: summary + quoted flags + written reply
+calm_ctx = C.build_ctx(next(x for x in P.tickets if x["id"] == 41249), P)
+def assist_json(reply): return json.dumps({**{k: False for k in C.SCHEMA_BOOL}, "summary": "Asks if the invoice was paid.", "evidence": [], "reply": reply})
+r = C.ai_assist(Fake([assist_json(good_p)]), calm_ctx, orig); check("AI-written reply is used when every fact matches the records", r["reply"] == good_p and r["problems"] == [] and r["summary"])
+r = C.ai_assist(Fake([assist_json(good_p.replace("October 22", "October 23"))]), calm_ctx, orig); check("AI-written reply with a changed date is thrown away", r["reply"] is None and r["problems"])
+r = C.ai_assist(Fake([assist_json(good_p + " We will pay you an extra $500.")]), calm_ctx, orig); check("AI-written reply that adds a promise or amount is thrown away", r["reply"] is None)
+f = Fake([429, 429, 429, assist_json(good_p)]); r = C.ai_assist(f, calm_ctx, orig); check("out-of-quota models are skipped until one answers", r and r["reply"] == good_p and len(f.seen) == 4)
+check("when no model answers, the caller gets None and falls back to the records", C.ai_assist(Fake([429, 429, 429, 429]), calm_ctx, orig) is None)
 print("\nALL PASS" if ok else "\nSOME FAILED"); raise SystemExit(0 if ok else 1)
