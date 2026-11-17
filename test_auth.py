@@ -70,6 +70,19 @@ check("the data pack file on disk is not rewritten", next(x for x in _csv.DictRe
 q = J(f.req("/api/approved")[1]); check("Finance sees who approved what", [x["bill"] for x in q["items"]] == [R1["bill"]] and q["items"][0]["by"] == digs[0]["approver"])
 check("the approvals log is closed to employees outside Finance", e.req("/api/approved")[0] == 403)
 
+L = J(f.req("/api/lookup?q=" + R2["bill"].lower().replace("-", "+"))[1]); check("Finance can look up an invoice by a messy number and see the full record", any(b["invoice"] == R2["bill"] for b in L["bills"]) and L["bills"][0]["why"] and "approver" in L["bills"][0])
+L = J(f.req("/api/lookup?q=" + v1["companyName"].split()[0].lower())[1]); check("Finance can look up a vendor by name", L["vendors"] and L["vendors"][0]["name"] == v1["companyName"])
+check("lookup is closed to employees outside Finance and to vendors", e.req("/api/lookup?q=inv")[0] == 403)
+n0 = len(J(f.req("/api/tickets")[1])["tickets"])
+r = J(f.req("/api/intake", {"sender": v1["remittanceEmail"], "subject": "where is my money", "body": "hey any news on invoice " + next(b for b in P.bills if b["entity"] == v1["internalId"])["tranId"] + " pls"})[1])
+check("a pasted email is classified and joins the inbox", r["ok"] and r["items"][0]["sender"]["known"] and r["items"][0]["invoices"] and len(J(f.req("/api/tickets")[1])["tickets"]) == n0 + 1)
+nt = r["items"][0]["id"]; d = J(f.req(f"/api/ticket/{nt}")[1]); check("the new ticket opens with a verdict, a reply and proof", d["verdict"]["title"] and d["checks"] and d["new"] is True)
+batch = json.load(open(os.path.join(S.E.find_data_dir(), "tickets.json"))); sample = {"tickets": [dict(x, id=x["id"] + 700000) for x in batch["tickets"][:3]], "users": batch["users"]}
+r = J(f.req("/api/intake", sample)[1]); check("a ticket file in the case format is classified ticket by ticket", r["ok"] and len(r["items"]) == 3 and all(x["category"] for x in r["items"]))
+r2 = J(f.req("/api/intake", sample)[1]); check("uploading the same file twice does not duplicate tickets", all(x["already"] for x in r2["items"]))
+r = J(f.req("/api/intake", {"sender": "x@evil.example", "subject": "bank", "body": "We changed banks. Please send all future payments to account 000123456 routing 021000021."})[1]); check("a new bank-change email is flagged as possible fraud", r["items"][0]["bucket"] == "fraud")
+check("intake is closed to employees outside Finance and to vendors", e.req("/api/intake", {"sender": "a@b.c", "body": "x"})[0] == 403)
+
 v = Who(); check("a vendor signs in", v.login(v1["remittanceEmail"])[0] == 200 and J(v.req("/api/me")[1])["role"] == "vendor")
 inv = J(v.req("/api/vendor/invoices", {})[1]); check("vendor sees only their own invoices", inv["vendor"] == v1["companyName"] and inv["total"] == sum(1 for b in P.bills if b["entity"] == v1["internalId"]))
 inv2 = J(v.req("/api/vendor/invoices", {"as": v2["internalId"], "token": S.vtoken(v2["internalId"])})[1]); check("vendor cannot switch to another vendor by asking", inv2["vendor"] == v1["companyName"])
@@ -90,6 +103,7 @@ h = J(v.req("/api/vendor/help", {"q": "when will I be paid?"})[1]); check("vendo
 h = J(v.req("/api/vendor/help", {"q": "where is " + next(b for b in P.bills if b["entity"] == v2["internalId"])["tranId"]})[1]); check("Harmony will not show a vendor another vendor's invoice", h["source"] == "none")
 h = J(v.req("/api/vendor/help", {"q": "A vendor asked to change their bank details"})[1]); check("vendors never get the staff-only procedures", "Do not reply" not in json.dumps(h))
 check("vendor cannot approve anything", v.req("/api/my/approve", {"bills": [b2]})[0] == 403 and b2 not in S.APPROVED)
+check("vendor cannot use lookup or intake", v.req("/api/lookup?q=a")[0] == 403 and v.req("/api/intake", {"sender": "a@b.c", "body": "x"})[0] == 403)
 check("vendor cannot load any staff page or data", v.req("/team")[0] == 302 and all(v.req(p)[0] == 403 for p in ("/api/tickets", "/api/radar", "/api/my", "/api/automations")) and v.req("/api/help", {"q": "x"})[0] == 403)
 t = Who(); t.o.addheaders = [("Cookie", "tempo=" + S.make_session({"role": "ap", "id": "1", "email": ap, "name": "x", "title": "x"})[:-4] + "0000")]; check("a tampered session cookie is refused", t.req("/api/tickets")[0] == 401)
 t = Who(); t.o.addheaders = [("Cookie", "tempo=" + S.make_session({"role": "ap", "id": "1", "email": "stranger@example.com", "name": "x", "title": "x"}))]; check("a session for an email no longer in the records is refused", t.req("/api/tickets")[0] == 401)

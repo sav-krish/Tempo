@@ -136,3 +136,15 @@ a.lnk{color:var(--ink);text-decoration:none;border-bottom:1.5px solid var(--line
 .view>*{animation-duration:.36s}.view>:nth-child(2){animation-delay:.03s}.view>:nth-child(3){animation-delay:.06s}.view>:nth-child(4){animation-delay:.09s}.view>:nth-child(5){animation-delay:.12s}.view>:nth-child(n+6){animation-delay:.14s}
 .pop{animation-duration:.26s}.chk{animation-duration:.28s}.bars .b i{transition-duration:.6s}.steps i::after{transition-duration:.3s}.card.link{transition-duration:.18s}.reveal{transition-duration:.45s}
 .btn,.hbtn,nav button,.seg button{transition-duration:.12s}.item:hover .chev{transition-duration:.15s}.rise{animation-duration:.55s}
+/* --- v8: sign-in pluck */
+.pluck{position:fixed;inset:0;z-index:60;background:var(--brand);display:flex;flex-direction:column;align-items:center;justify-content:center;opacity:0;transition:opacity .25s;cursor:pointer}
+.pluck.on{opacity:1}.pluck.out{opacity:0;transform:scale(1.06);transition:opacity .45s,transform .45s}
+.pl-svg{width:min(92vw,900px);height:auto;max-height:62vh}
+.pl-text{text-align:center;color:var(--brand-ink);margin-top:-2vh}.pl-hi{font-size:clamp(30px,4.6vw,46px);font-weight:700;letter-spacing:-.03em;opacity:0;animation:up .6s .55s cubic-bezier(.2,.8,.2,1) forwards}
+.pl-sub{font-size:15px;opacity:0;animation:up .6s .75s cubic-bezier(.2,.8,.2,1) forwards;margin-top:6px;color:#b9cfa6}
+
+/* --- v9: header fits seven tabs */
+nav button{padding:0 11px;font-size:13.5px}.bar{gap:12px}
+@media(max-width:1380px){.me b{display:none}}
+@media(max-width:1100px){.brand>span{display:none}}
+.chk span{overflow-wrap:anywhere}
