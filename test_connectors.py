@@ -1,0 +1,93 @@
+#!/usr/bin/env python3
+"""Tests the live sync against stand-ins for Zendesk and NetSuite (no real accounts needed). Run: python3 test_connectors.py"""
+import os, json, tempfile, threading, importlib.util, urllib.request, urllib.error, base64
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+SEEN, FAIL = [], {"on": False}
+NEW_BILL = {"internalId": "77001", "tranId": "INV-70001", "entity": None, "entityName": None, "subsidiary": "Mock Agency West LLC", "tranDate": "2026-11-10", "dueDate": "2026-12-10",
+            "currency": "USD", "userTotal": "1200.00", "approvalStatus": "Bill : Approved", "status": "Bill : Open", "nextApprover": None, "poNumber": None, "memo": "Synced from NetSuite"}
+TICKETS = []
+
+
+class Fake(BaseHTTPRequestHandler):
+    def _out(self, code, obj):
+        b = json.dumps(obj).encode(); self.send_response(code); self.send_header("Content-Type", "application/json"); self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
+
+    def do_GET(self):
+        SEEN.append(("GET", self.path, self.headers.get("Authorization")))
+        if FAIL["on"]: return self._out(500, {"error": "down"})
+        if self.path.startswith("/api/v2/incremental/tickets/cursor.json"):
+            return self._out(200, {"tickets": TICKETS, "users": [{"id": 555001, "name": "Billing", "email": V["remittanceEmail"], "role": "end-user"}], "end_of_stream": True})
+        if self.path.startswith("/api/v2/tickets/") and self.path.endswith("/comments.json"):
+            tid = int(self.path.split("/")[4])
+            return self._out(200, {"comments": [{"id": 1, "author_id": 555001, "public": True, "plain_body": next(t["description"] for t in TICKETS if t["id"] == tid), "created_at": "2026-11-17T10:00:00Z", "attachments": []}]})
+        self._out(404, {})
+
+    def do_POST(self):
+        n = int(self.headers.get("Content-Length", 0)); body = json.loads(self.rfile.read(n) or b"{}")
+        SEEN.append(("POST", self.path, self.headers.get("Authorization"), body))
+        if FAIL["on"]: return self._out(500, {"error": "down"})
+        if self.path.startswith("/services/rest/query/v1/suiteql"):
+            q = body["q"]
+            items = [{k.lower(): v for k, v in NEW_BILL.items()}] if "'VendBill'" in q else []
+            return self._out(200, {"items": items, "hasMore": False})
+        self._out(404, {})
+
+    def do_PUT(self):
+        n = int(self.headers.get("Content-Length", 0)); SEEN.append(("PUT", self.path, self.headers.get("Authorization"), json.loads(self.rfile.read(n) or b"{}"))); self._out(200, {"ticket": {}})
+
+    def do_PATCH(self):
+        n = int(self.headers.get("Content-Length", 0)); SEEN.append(("PATCH", self.path, self.headers.get("Authorization"), json.loads(self.rfile.read(n) or b"{}"))); self._out(204, {})
+
+    def log_message(self, *a): pass
+
+
+fake = ThreadingHTTPServer(("127.0.0.1", 0), Fake); threading.Thread(target=fake.serve_forever, daemon=True).start()
+base = f"http://127.0.0.1:{fake.server_address[1]}"
+os.environ.update({"STATE_DIR": tempfile.mkdtemp(), "SECRET": "t", "ZENDESK_BASE_URL": base, "ZENDESK_EMAIL": "api@orchestra.example", "ZENDESK_API_TOKEN": "zt",
+                   "NETSUITE_ACCOUNT": "1234567_SB1", "NETSUITE_BASE_URL": base, "NETSUITE_TOKEN": "nt", "SYNC_KEY": "push-key"})
+for k in ("SUPABASE_URL", "SUPABASE_PUBLISHABLE_KEY", "APP_PASSWORD", "GEMINI_API_KEY", "SMTP_HOST"): os.environ.pop(k, None)
+spec = importlib.util.spec_from_file_location("srv", os.path.join(os.path.dirname(os.path.abspath(__file__)), "webapp", "server.py")); S = importlib.util.module_from_spec(spec); spec.loader.exec_module(S)
+P = S.P
+V = P.vendors[0]; NEW_BILL.update({"entity": V["internalId"], "entityName": V["companyName"]})
+TICKETS.append({"id": 990001, "subject": "Where is INV-70001?", "description": "Hi, could you tell me the status of invoice INV-70001? Thanks", "status": "new", "group_id": 1, "requester_id": 555001,
+                "via": {"channel": "email", "source": {"from": {"address": V["remittanceEmail"], "name": "Billing"}, "to": {"address": "ap@orchestra.example"}}}, "created_at": "2026-11-17T10:00:00Z"})
+ok = True
+def check(name, cond):
+    global ok; print(("PASS " if cond else "FAIL ") + name); ok &= bool(cond)
+
+check("both connectors switch on from their settings", S.ZD.on and S.NS.on)
+n0 = len(P.tickets)
+r = S.sync_all()
+check("a sync reports success for both systems", r["netsuite"]["ok"] and r["zendesk"]["ok"])
+check("the new NetSuite invoice is in the records, with NetSuite's 'Bill : Open' read as Open", P.bill_by_id.get("77001", {}).get("status") == "Open")
+check("the new Zendesk email joins the inbox, marked New", 990001 in S.TK and len(P.tickets) == n0 + 1 and S.ticket_row(S.TK[990001])["new"])
+o = S.BY[990001]
+check("it is judged against the fresh record: the reply names the synced invoice and says it is approved", o["output_type"] == "draft_reply" and "INV-70001" in o["text"] and "approved" in o["text"].lower())
+check("Zendesk is asked with its API token", any(x[0] == "GET" and x[2] == "Basic " + base64.b64encode(b"api@orchestra.example/token:zt").decode() for x in SEEN))
+check("NetSuite is asked with SuiteQL and the access token", any(x[0] == "POST" and "suiteql" in x[1] and x[2] == "Bearer nt" for x in SEEN))
+S.sync_all()
+check("syncing again adds nothing twice", len(P.tickets) == n0 + 1 and sum(1 for b in P.bills if b["internalId"] == "77001") == 1)
+check("the cursor is saved so the next sync only asks for changes", "zendesk" in json.load(open(S.SYNC_FILE)))
+
+FAIL["on"] = True; r = S.sync_all(); FAIL["on"] = False
+check("if a system is down, the sync says so and keeps the last good data", not r["zendesk"]["ok"] and "HTTPError" in r["zendesk"]["error"] and 990001 in S.TK)
+
+code, out = S.sync_push({"tickets": [{**TICKETS[0], "id": 990002}]}, "wrong")
+check("a push without the right key is refused", code == 403 and 990002 not in S.TK)
+code, out = S.sync_push({"tickets": [{**S.CX.Zendesk.to_pack({**TICKETS[0], "id": 990002}, [], {}), "comments": [{"id": 1, "author_id": 555001, "public": True, "body": "Status of INV-70001?"}]}],
+                         "vendor_bills": [{**NEW_BILL, "approvalStatus": "Approved", "status": "Open", "internalId": "77002", "tranId": "INV-70002"}]}, "push-key")
+check("middleware can push records and tickets in the data-pack format", code == 200 and out["new_tickets"] == 1 and "77002" in P.bill_by_id)
+
+msg = S.ZD.reply(990001, "Hello, invoice INV-70001 is approved.")
+put = [x for x in SEEN if x[0] == "PUT"][-1]
+check("a reply goes to Zendesk as a public comment on the same ticket", put[1] == "/api/v2/tickets/990001.json" and put[3]["ticket"]["comment"]["public"] is True and "same thread" in msg)
+S.NS.approve("77001")
+pat = [x for x in SEEN if x[0] == "PATCH"][-1]
+check("an approval is written back to the vendor bill in NetSuite", pat[1].endswith("/vendorBill/77001") and pat[3]["approvalStatus"]["id"] == "2")
+
+tba = S.CX.NetSuite({"NETSUITE_ACCOUNT": "1234567_SB1", "NETSUITE_CONSUMER_KEY": "ck", "NETSUITE_CONSUMER_SECRET": "cs", "NETSUITE_TOKEN_ID": "ti", "NETSUITE_TOKEN_SECRET": "ts"})
+h = tba._auth("POST", tba.base + "/services/rest/query/v1/suiteql?limit=1000&offset=0")["Authorization"]
+check("token-based auth signs with HMAC-SHA256 for the right account", tba.on and tba.base == "https://1234567-sb1.suitetalk.api.netsuite.com" and 'realm="1234567_SB1"' in h and "HMAC-SHA256" in h and "oauth_signature=" in h)
+check("the Connections page lists every system", [x["key"] for x in S.connections()["items"]] == ["zendesk", "netsuite", "push", "email", "gemini"] and S.connections()["source"] == "Live")
+print("\nALL PASS" if ok else "\nSOME FAILED"); raise SystemExit(0 if ok else 1)
