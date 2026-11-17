@@ -2,5 +2,6 @@
 .llm_cache/
 .state/
 outbox/
+logins.csv
 reviewer_decisions.jsonl
 __pycache__/
