@@ -1,3 +1,6 @@
+// Every page builds itself from parts; an empty part (null/false) is skipped instead of being printed as the word "null".
+// skip empty parts
+for(const m of ['append','prepend','replaceChildren','after','before']){const o=Element.prototype[m];Element.prototype[m]=function(...k){return o.apply(this,k.filter(x=>x!=null&&x!==false))}}
 // Original illustrations, drawn as inline SVG so they follow the theme colors.
 const ART={
  mail:'<svg viewBox="0 0 240 150" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><rect x="40" y="34" width="160" height="96" rx="14" fill="#fff"/><path d="M48 46l72 50 72-50"/><circle cx="188" cy="36" r="20" fill="#ebfedc"/><path d="M188 26v12M188 46v.5"/></svg>',
