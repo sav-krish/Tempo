@@ -617,6 +617,91 @@ def intake(body):
     return {"ok": True, "items": out, "counts": dict(C.Counter(x["bucket"] for x in out))}
 
 
+# ----------------------------------------------------------------------------- live sync (Zendesk, NetSuite, middleware push)
+import connectors as CX
+ZD, NS = CX.Zendesk(), CX.NetSuite()
+SYNC_KEY = os.environ.get("SYNC_KEY", "")
+SYNC_FILE = os.path.join(A.STATE_DIR, "sync.json")
+SYNC_MIN = max(1, int(os.environ.get("SYNC_MINUTES", "5") or 5))
+SYNC = {"zendesk": {}, "netsuite": {}, "push": {}}
+LOCK = threading.RLock()
+
+
+def _cursor():
+    try: return json.load(open(SYNC_FILE))
+    except Exception: return {}
+
+
+def apply_sync(records, tickets, source):
+    """Fold fresh records and tickets into the running app. Tickets already in Tempo are updated (new replies in the thread);
+    new ones join the inbox marked New. Approvals made in Tempo stay applied until the record itself catches up."""
+    with LOCK:
+        n = P.merge(records or {})
+        added = updated = 0
+        for t in tickets or []:
+            t.setdefault("custom_fields", []); t.setdefault("email_cc_ids", []); t.setdefault("_source", source)
+            if t["id"] in TK:
+                old = TK[t["id"]]
+                if old.get("comments") != t.get("comments") or old.get("status") != t.get("status"): old.clear(); old.update(t); updated += 1
+            else:
+                P.tickets.insert(0, t); TK[t["id"]] = t; NEW[t["id"]] = {"at": dt.datetime.now().isoformat(timespec="seconds"), "ms": None, "source": source}; added += 1
+        if n or added or updated:
+            for bid in list(APPROVED):
+                b = P.bill_by_id.get(bid)
+                if b and b["approvalStatus"] != "Approved": ORIG.pop(bid, None); set_approved(bid, True)
+            recompute()
+    return {"records": n, "new_tickets": added, "updated_tickets": updated}
+
+
+def sync_source(name):
+    src = {"zendesk": ZD, "netsuite": NS}[name]; st = SYNC[name]
+    if not src.on: return None
+    cur = _cursor(); since = cur.get(name) or time.time() - 30 * 86400; started = time.time()
+    try:
+        if name == "zendesk": tickets, users = src.fetch(since); got = apply_sync({"users": users}, tickets, "zendesk")
+        else: got = apply_sync(src.fetch(since), [], "netsuite")
+        cur[name] = started - 60                                  # small overlap so nothing slips between two syncs
+        os.makedirs(A.STATE_DIR, exist_ok=True); json.dump(cur, open(SYNC_FILE, "w"))
+        st.update({"ok": True, "at": _now(), "got": got, "error": None, "seconds": round(time.time() - started, 1)})
+    except Exception as e:
+        st.update({"ok": False, "at": _now(), "error": f"{type(e).__name__}: {str(e)[:200]}"})
+    return st
+
+
+def _now(): return dt.datetime.now().isoformat(timespec="seconds").replace("T", " ")
+
+
+def sync_all():
+    return {k: sync_source(k) for k in ("netsuite", "zendesk")}          # records first, so new emails are judged against fresh data
+
+
+def sync_loop():
+    while True:
+        try: sync_all()
+        except Exception: pass
+        time.sleep(SYNC_MIN * 60)
+
+
+def sync_push(body, key):
+    if not SYNC_KEY or not hmac.compare_digest(key or "", SYNC_KEY): return 403, {"ok": False, "error": "Wrong or missing X-Tempo-Key."}
+    rec, tickets = CX.from_push(body)
+    got = apply_sync(rec, tickets, "push"); SYNC["push"].update({"ok": True, "at": _now(), "got": got})
+    return 200, {"ok": True, **got}
+
+
+def connections():
+    src = "Live" if (ZD.on or NS.on or SYNC["push"].get("at")) else "Sample data pack"
+    return {"source": src, "minutes": SYNC_MIN, "tickets": len(P.tickets), "bills": len(P.bills),
+            "items": [{"key": "zendesk", "name": "Zendesk", "role": "Payment emails come in; replies go back in the same thread", "on": ZD.on, **SYNC["zendesk"],
+                       "setup": "ZENDESK_SUBDOMAIN, ZENDESK_EMAIL, ZENDESK_API_TOKEN"},
+                      {"key": "netsuite", "name": "NetSuite", "role": "Invoices, approvals, payments and payment runs; approvals are written back", "on": NS.on, **SYNC["netsuite"],
+                       "setup": "NETSUITE_ACCOUNT and NETSUITE_TOKEN (or the four token-based auth keys)"},
+                      {"key": "push", "name": "Middleware", "role": "Any integration platform can push records to Tempo", "on": bool(SYNC_KEY), **SYNC["push"],
+                       "setup": "SYNC_KEY, then POST to /api/sync/push with the header X-Tempo-Key"},
+                      {"key": "email", "name": "Email", "role": "Sends replies when Zendesk is not connected", "on": MAIL_ON, "setup": "SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS, MAIL_FROM"},
+                      {"key": "gemini", "name": "Gemini", "role": "Reads each email and drafts the wording", "on": AI.available, "setup": "GEMINI_API_KEY"}]}
+
+
 def approved_queue():
     return {"items": sorted(({"bill": v["row"]["bill"], "vendor": v["row"]["vendor"], "amount": v["row"]["amount"], "by": v["name"], "at": v["at"][:16].replace("T", " ")} for v in APPROVED.values()), key=lambda x: x["at"], reverse=True)}
 
@@ -734,7 +819,7 @@ def automations():
 
 
 VENDOR_OK = re.compile(r"^/($|vendor$|favicon\.ico$|art\.js$|app\.css$|theme\.css$|brand/|fonts/|api/vendor/)")
-PUBLIC = re.compile(r"^/($|login$|favicon\.ico$|art\.js$|app\.css$|theme\.css$|brand/|fonts/|api/login$|api/logout$|api/me$)")
+PUBLIC = re.compile(r"^/($|login$|favicon\.ico$|art\.js$|app\.css$|theme\.css$|brand/|fonts/|api/login$|api/logout$|api/me$|api/sync/push$)")
 EMPLOYEE_OK = re.compile(r"^/(team$|api/my$|api/my/approve$|api/my/tickets$|api/my/invoice/[^/]+$|api/ticket/\d+$|api/ai_assist$|api/help$|api/status$)")
 PAGES = {"/": "landing.html", "/team": "index.html", "/vendor": "vendor.html", "/login": "landing.html"}
 TYPES = {".js": "text/javascript", ".css": "text/css", ".png": "image/png", ".svg": "image/svg+xml", ".woff2": "font/woff2", ".html": "text/html; charset=utf-8"}
@@ -771,6 +856,7 @@ if os.path.exists(INTAKE_FILE):
         try: _d = json.loads(_l); add_ticket(_d["ticket"], _d.get("users") or [], save=False)
         except Exception: pass
 threading.Thread(target=warm, daemon=True).start()
+if (ZD.on or NS.on) and __name__ == "__main__": threading.Thread(target=sync_loop, daemon=True).start()
 
 
 class H(BaseHTTPRequestHandler):
@@ -836,6 +922,7 @@ class H(BaseHTTPRequestHandler):
                     data = re.sub(rb',url\(/fonts/([\w-]+\.woff2)\) format\("woff2"\)', lambda m: m.group(0) if os.path.isfile(os.path.join(ROOT, "webapp", "fonts", m.group(1).decode())) else b"", data)
                 return self.send(200, data, TYPES.get(os.path.splitext(f)[1], "application/octet-stream"), cache=p.startswith(("/fonts/", "/brand/")) or "v=" in self.path)
         if p == "/favicon.ico": return self.send(200, open(os.path.join(ROOT, "webapp", "brand", "logo.png"), "rb").read(), "image/png", cache=True)
+        if p == "/api/connections": return self.send(200, connections())
         if p == "/api/automations": return self.send(200, automations())
         if p == "/api/tickets": return self.send(200, {"tickets": [ticket_row(t) for t in P.tickets], "stats": decisions_stats(), "has_key": bool(KEY),
                                                       "key_pct": round(100 * sum(1 for t in P.tickets if match(t["id"])) / len(P.tickets), 1) if KEY else None})
@@ -870,6 +957,8 @@ class H(BaseHTTPRequestHandler):
                 if sess:
                     b = json.dumps(out).encode(); self.send_response(200); self.send_header("Content-Type", "application/json"); self.send_header("Content-Length", str(len(b))); self.send_header("Set-Cookie", self.cookie(sess, SESSION_HOURS * 3600)); self.send_header("Cache-Control", "no-store"); self.end_headers(); self.wfile.write(b); return
                 return self.send(code, out)
+            if self.path == "/api/sync/push": return self.send(*sync_push(body, self.headers.get("X-Tempo-Key")))
+            if self.path == "/api/sync/now": return self.send(200, {"ok": True, "result": sync_all(), **connections()})
             if self.path == "/api/my/approve": return self.send(200, my_approve(body, w))
             if self.path == "/api/intake": return self.send(200, intake(body))
             if self.path == "/api/vendor/login": return self.send(200, vendor_login(body))
