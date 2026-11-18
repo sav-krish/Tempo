@@ -936,20 +936,28 @@ CONN_FILE = os.path.join(A.STATE_DIR, "connections.json")
 ENV_AT_START = dict(os.environ)
 F = lambda name, label, hint="", secret=False, optional=False: {"name": name, "label": label, "hint": hint, "secret": secret, "optional": optional}
 CONNECTORS = {
-    "zendesk": {"name": "Zendesk", "role": "Payment emails come in; replies go back on the same ticket, so they land in the sender's thread", "fields": [
-        F("ZENDESK_SUBDOMAIN", "Subdomain", "The part before .zendesk.com, e.g. orchestra"), F("ZENDESK_EMAIL", "Zendesk user email", "The admin or agent the token belongs to"),
-        F("ZENDESK_API_TOKEN", "API token", "", True), F("ZENDESK_GROUP_ID", "AP group ID", "Only read this group's tickets", optional=True)],
-        "steps": ["In Zendesk, open Admin Center, then Apps and integrations, then APIs, then Zendesk API.", "Turn on Token access. Press Add API token, name it Tempo, and copy the token (Zendesk shows it once).",
-                  "Enter your subdomain, the email of the Zendesk user who made the token, and the token. To read only the AP group, add its group ID (Admin Center, People, Groups: the number at the end of the group's address).",
-                  "Press Save and connect, then Test. Tempo checks for new emails every few minutes; Sync now runs it straight away."]},
-    "netsuite": {"name": "NetSuite", "role": "Invoices, approvals, payments and payment runs; approvals made in Tempo are written back", "fields": [
-        F("NETSUITE_ACCOUNT", "Account ID", "e.g. 1234567, or 1234567_SB1 for a sandbox"), F("NETSUITE_CONSUMER_KEY", "Consumer key", "", True), F("NETSUITE_CONSUMER_SECRET", "Consumer secret", "", True),
-        F("NETSUITE_TOKEN_ID", "Token ID", "", True), F("NETSUITE_TOKEN_SECRET", "Token secret", "", True)],
-        "steps": ["Setup, Company, Enable Features, SuiteCloud tab: tick REST Web Services and Token-Based Authentication.",
-                  "Setup, Integration, Manage Integrations, New: name it Tempo, tick Token-Based Authentication, save, and copy the consumer key and secret (shown once).",
-                  "Use a role with REST Web Services and Log in using Access Tokens, view access to Vendors, Employees, Bills, Bill Payments and the payment-run record, and edit access to Bills so approvals can be written back.",
-                  "Setup, Users/Roles, Access Tokens, New: choose the Tempo integration, the user and that role, and copy the token ID and secret.",
-                  "Your account ID is under Setup, Company, Company Information.", "Enter the five values, press Save and connect, then Test."]},
+    "zendesk": {"name": "Zendesk", "role": "Payment emails come in; replies go back on the same ticket, so they land in the sender's thread", "oauth": True,
+        "any_of": [["ZENDESK_OAUTH_TOKEN"], ["ZENDESK_REFRESH_TOKEN"], ["ZENDESK_CLIENT_ID", "ZENDESK_CLIENT_SECRET"], ["ZENDESK_EMAIL", "ZENDESK_API_TOKEN"]], "fields": [
+        F("ZENDESK_SUBDOMAIN", "Subdomain", "The part before .zendesk.com, e.g. orchestra"), F("ZENDESK_CLIENT_ID", "OAuth client: unique identifier", "From the OAuth client you create", optional=True),
+        F("ZENDESK_CLIENT_SECRET", "OAuth client: secret", "", True, optional=True), F("ZENDESK_GROUP_ID", "AP group ID", "Only read this group's tickets", optional=True),
+        F("ZENDESK_EMAIL", "Old way: Zendesk user email", "Only with an API token", optional=True), F("ZENDESK_API_TOKEN", "Old way: API token", "Retires April 30, 2027", True, optional=True)],
+        "steps": ["In Zendesk, open Admin Center, then Apps and integrations, then APIs, then OAuth Clients, and press Add OAuth client.",
+                  "Name it Tempo, set Client kind to Confidential, and add the Redirect URL shown below. Save, then copy the unique identifier and the secret (Zendesk shows the secret once).",
+                  "Enter your subdomain, the identifier and the secret here, press Save and connect, then press Sign in with Zendesk. Approve Tempo in Zendesk and you come straight back, connected. Tempo keeps the token renewed.",
+                  "To read only the AP group, add its group ID (Admin Center, People, Groups: the number at the end of the group's address).",
+                  "API tokens still work until April 30, 2027, when Zendesk switches them off. Use the old-way boxes only as a stopgap."]},
+    "netsuite": {"name": "NetSuite", "role": "Invoices, approvals, payments and payment runs; approvals made in Tempo are written back",
+        "any_of": [["NETSUITE_CLIENT_ID", "NETSUITE_CERT_ID", "NETSUITE_PRIVATE_KEY"], ["NETSUITE_TOKEN"], ["NETSUITE_CONSUMER_KEY", "NETSUITE_CONSUMER_SECRET", "NETSUITE_TOKEN_ID", "NETSUITE_TOKEN_SECRET"]], "fields": [
+        F("NETSUITE_ACCOUNT", "Account ID", "e.g. 1234567, or 1234567_SB1 for a sandbox"), F("NETSUITE_CLIENT_ID", "OAuth 2.0: client ID", "The integration record's client ID", optional=True),
+        F("NETSUITE_CERT_ID", "OAuth 2.0: certificate ID", "From the M2M setup page", optional=True), {**F("NETSUITE_PRIVATE_KEY", "OAuth 2.0: private key", "Paste all of tempo_key.pem", True, optional=True), "multiline": True},
+        F("NETSUITE_CONSUMER_KEY", "Old way: consumer key", "Token-based auth", True, optional=True), F("NETSUITE_CONSUMER_SECRET", "Old way: consumer secret", "", True, optional=True),
+        F("NETSUITE_TOKEN_ID", "Old way: token ID", "", True, optional=True), F("NETSUITE_TOKEN_SECRET", "Old way: token secret", "", True, optional=True)],
+        "steps": ["Setup, Company, Enable Features, SuiteCloud tab: tick REST Web Services and OAuth 2.0.",
+                  "Setup, Integration, Manage Integrations, New: name it Tempo, tick Client Credentials (Machine to Machine) Grant and the REST Web Services scope, untick Token-Based Authentication, save, and copy the client ID.",
+                  "Make a certificate on any computer: openssl req -x509 -newkey rsa:4096 -sha256 -keyout tempo_key.pem -out tempo_cert.pem -nodes -days 730 -subj \"/CN=Tempo\"",
+                  "Setup, Integration, OAuth 2.0 Client Credentials (M2M) Setup, Create New: pick the user, a role with REST Web Services and view access to Vendors, Employees, Bills, Bill Payments and the payment-run record (plus edit on Bills so approvals are written back), the Tempo application, and upload tempo_cert.pem. Copy the certificate ID.",
+                  "Your account ID is under Setup, Company, Company Information. Enter it with the client ID, certificate ID and the contents of tempo_key.pem, press Save and connect, then Test. Tempo renews its 60-minute token by itself.",
+                  "Token-based auth (the old-way boxes) still works for existing setups, but from NetSuite 2027.1 new integrations cannot use it."]},
     "push": {"name": "Middleware", "role": "Celigo or any integration tool can push records straight to Tempo", "fields": [F("SYNC_KEY", "Push key", "Press Make a key", True)],
         "steps": ["Press Make a key, then Save and connect.", "In Celigo (or any integration tool), add an HTTP step that sends a POST to the address below, with the header X-Tempo-Key set to your key and Content-Type set to application/json.",
                   "Send records in the same shape as the case data, under any of these names: tickets, vendor_bills, bill_payments, payment_runs, vendors, employees, users.",
@@ -1015,6 +1023,9 @@ def save_connection(body, who):
             v = str(v or "").strip()[:500]
             if n in names and v: saved[n] = v
         missing = [f["label"] for f in c["fields"] if not f["optional"] and not (saved.get(f["name"]) or os.environ.get(f["name"]))]
+        have = lambda n: bool(saved.get(n) or os.environ.get(n))
+        if c.get("any_of") and not any(all(have(n) for n in grp) for grp in c["any_of"]):
+            missing.append("one way to sign in (see How to connect)")
         if missing: return {"ok": False, "message": "Still needed: " + ", ".join(missing) + "."}
     log(who, ("Disconnected " if body.get("disconnect") else "Changed connection: ") + c["name"], ", ".join(n for n in (body.get("values") or {}) if (body.get("values") or {}).get(n)))
     os.makedirs(A.STATE_DIR, exist_ok=True); json.dump(saved, open(CONN_FILE, "w"))
@@ -1050,15 +1061,51 @@ def test_connection(body, who):
     return {"ok": False, "message": "Unknown connection."}
 
 
+# Zendesk OAuth sign-in: Finance presses Sign in with Zendesk, approves Tempo in Zendesk, and comes back connected.
+ZD_REDIRECT = lambda: A.SITE + "/api/oauth/zendesk/callback"
+
+
+def zd_oauth_start(who):
+    if not who or who["role"] != "ap": return None
+    cid, sub = os.environ.get("ZENDESK_CLIENT_ID"), os.environ.get("ZENDESK_SUBDOMAIN")
+    if not (cid and (sub or os.environ.get("ZENDESK_BASE_URL"))): return None
+    base = (os.environ.get("ZENDESK_BASE_URL") or f"https://{sub}.zendesk.com").rstrip("/")
+    st = f"{int(time.time())}." + hmac.new(SECRET, f"zd{int(time.time())}".encode(), hashlib.sha256).hexdigest()[:24]
+    return f"{base}/oauth/authorizations/new?" + urllib.parse.urlencode({"response_type": "code", "client_id": cid, "redirect_uri": ZD_REDIRECT(), "scope": "read write", "state": st})
+
+
+def zd_oauth_finish(q, who):
+    """Swap the one-time code for tokens and keep them like any other saved connection value."""
+    if not who or who["role"] != "ap": return "Only Finance can connect Zendesk."
+    try: ts, sig = (q.get("state") or "").split(".")
+    except ValueError: return "That sign-in link is not valid. Start again from Connections."
+    if not hmac.compare_digest(sig, hmac.new(SECRET, f"zd{ts}".encode(), hashlib.sha256).hexdigest()[:24]) or time.time() - int(ts) > 900: return "That sign-in link has expired. Start again from Connections."
+    if q.get("error"): return "Zendesk said: " + q.get("error_description", q["error"])[:200]
+    base = (os.environ.get("ZENDESK_BASE_URL") or f"https://{os.environ.get('ZENDESK_SUBDOMAIN')}.zendesk.com").rstrip("/")
+    try:
+        d = CX._http("POST", f"{base}/oauth/tokens", body={"grant_type": "authorization_code", "code": q.get("code", ""), "client_id": os.environ.get("ZENDESK_CLIENT_ID"),
+                                                          "client_secret": os.environ.get("ZENDESK_CLIENT_SECRET"), "redirect_uri": ZD_REDIRECT(), "scope": "read write"})
+    except Exception as e: return f"Zendesk did not accept the sign-in ({type(e).__name__})."
+    saved = _saved(); saved["ZENDESK_OAUTH_TOKEN"] = d["access_token"]
+    if d.get("refresh_token"): saved["ZENDESK_REFRESH_TOKEN"] = d["refresh_token"]
+    os.makedirs(A.STATE_DIR, exist_ok=True); json.dump(saved, open(CONN_FILE, "w"))
+    try: os.chmod(CONN_FILE, 0o600)
+    except Exception: pass
+    apply_connections(); log(who, "Connected Zendesk with OAuth")
+    return None
+
+
 def connections():
     src = "Live" if (ZD.on or NS.on or SYNC["push"].get("at")) else "Sample data pack"
     on = {"zendesk": ZD.on, "netsuite": NS.on, "push": bool(SYNC_KEY), "slack": bool(SLACK_HOOK), "sms": TW.on, "email": MAIL_ON, "gemini": AI.available}
     saved = _saved(); items = []
     for key, c in CONNECTORS.items():
         fields = [{**f, "set": bool(os.environ.get(f["name"])), "value": "" if f["secret"] else os.environ.get(f["name"], ""), "here": f["name"] in saved} for f in c["fields"]]
-        items.append({"key": key, "name": c["name"], "role": c["role"], "on": on[key], **SYNC.get(key, {}), "fields": fields, "steps": c["steps"], "saved_here": any(f["here"] for f in fields)})
+        items.append({"key": key, "name": c["name"], "role": c["role"], "on": on[key], **SYNC.get(key, {}), "fields": fields, "steps": c["steps"], "saved_here": any(f["here"] for f in fields),
+                      "auth": {"zendesk": ZD.auth, "netsuite": NS.auth}.get(key, ""), "notice": {"zendesk": ZD.notice, "netsuite": NS.notice}.get(key, ""),
+                      "oauth": bool(c.get("oauth")), "can_sign_in": bool(c.get("oauth") and os.environ.get("ZENDESK_CLIENT_ID") and os.environ.get("ZENDESK_CLIENT_SECRET"))})
     return {"source": src, "minutes": SYNC_MIN, "tickets": len(P.tickets), "bills": len(P.bills), "items": items, "site": A.SITE,
-            "urls": {"push": "/api/sync/push", "slack": "/api/slack/command", "sms": "/api/sms/inbound"}}
+            "urls": {"push": "/api/sync/push", "slack": "/api/slack/command", "sms": "/api/sms/inbound", "zendesk": "/api/oauth/zendesk/callback"}}
 
 
 # ----------------------------------------------------------------------------- answer verified status emails automatically (Finance switches this on)
@@ -1713,6 +1760,12 @@ class H(BaseHTTPRequestHandler):
             self.send_response(200); self.send_header("Content-Type", "application/pdf" if r[0].endswith(".pdf") else "text/csv; charset=utf-8"); self.send_header("Content-Length", str(len(r[1])))
             self.send_header("Content-Disposition", 'attachment; filename="' + r[0] + '"'); self.send_header("Cache-Control", "no-store"); self.send_header("X-Content-Type-Options", "nosniff"); self.end_headers(); self.wfile.write(r[1]); return
         if p == "/api/activity": return self.send(200, {"items": list(reversed(ACTIVITY))[:200]} if w and w["role"] == "ap" else {"items": []})
+        if p == "/api/oauth/zendesk/start":
+            u = zd_oauth_start(w)
+            return self.redirect(u) if u else self.redirect("/team#conn")
+        if p == "/api/oauth/zendesk/callback":
+            err = zd_oauth_finish(dict(urllib.parse.parse_qsl(self.path.split("?", 1)[1] if "?" in self.path else "")), w)
+            return self.redirect(("/team?zd=" + urllib.parse.quote(err) if err else "/team?zd=ok") + "#conn")
         if p == "/api/connections": return self.send(200, connections())
         if p.startswith("/api/docs/file/"):
             d = next((x for x in DOCS.items if x["id"] == p.rsplit("/", 1)[1] and x.get("source") == "upload"), None)
