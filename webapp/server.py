@@ -1165,9 +1165,10 @@ def record_suggestion(th):
     if not b: return None
     for m in reversed(th["msgs"]):
         if m["name"] == "Tempo": continue
-        hit = PO_RE.search(m["text"])
-        if hit and hit.group(1).upper() != (b.get("poNumber") or "").upper() and not any(x.get("applied") == hit.group(1).upper() for x in th["msgs"]):
-            return {"field": "PO number", "value": hit.group(1).upper(), "current": b.get("poNumber") or "", "from": m["name"], "invoice": b["tranId"], "pending_po": b["status"] == "Pending PO"}
+        dash = re.search(r"\b(P\.?O\.?-\d{3,}[A-Z0-9-]*)", m["text"], re.I); hit = PO_RE.search(m["text"])
+        val = dash.group(1).replace(".", "").upper() if dash else hit.group(1).upper() if hit else None          # keep "PO-77120" as written
+        if val and val != (b.get("poNumber") or "").upper() and not any(x.get("applied") == val for x in th["msgs"]):
+            return {"field": "PO number", "value": val, "current": b.get("poNumber") or "", "from": m["name"], "invoice": b["tranId"], "pending_po": b["status"] == "Pending PO"}
     return None
 
 
