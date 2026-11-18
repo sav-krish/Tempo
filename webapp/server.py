@@ -112,6 +112,7 @@ def detail(tid):
     return {"verdict": verdict(o), "checks": ck, "timeline": tl, "steps": A.STAGES, **ticket_row(t), "email": email, "cc": [(P.users.get(i) or {}).get("email") for i in t.get("email_cc_ids", [])], "text": o["text"], "recipient": o["recipient"],
             "evidence": evidence(o), "validator": next(a["validator"] for a in AUDIT if a["ticket_id"] == tid), "matches_key": match(tid),
             "signals": {k: v for k, v in sig.items() if v}, "decision_record": DECISIONS.get(tid), "owner": owners().get(tid),
+            "files": [{"name": n, "size": len(b)} for n, b in reply_files(tid)] if o["output_type"] == "draft_reply" else [],
             "docs": doc_status(E.build_ctx(t, P).vendor_from_sender) if DOC.is_doc_email(t["subject"] + " " + " ".join(c["body"] for c in t["comments"])) and E.build_ctx(t, P).vendor_from_sender else None}
 
 
@@ -319,7 +320,7 @@ def save_outbox():
     open(SENT_FILE, "w").write("".join(json.dumps(x) + "\n" for x in APPROVED_REPLIES))
 
 
-def email_out(to, subject, text):
+def email_out(to, subject, text, files=()):
     """Returns a short plain sentence about what happened to the email part. Never raises."""
     test_to = os.environ.get("MAIL_TEST_TO")
     if not MAIL_ON: return "Email is not connected, so it was delivered inside Tempo only."
@@ -327,6 +328,8 @@ def email_out(to, subject, text):
     try:
         m = EmailMessage(); m["From"] = os.environ["MAIL_FROM"]; m["To"] = test_to or to; m["Subject"] = subject
         m.set_content((f"[Demo: this would go to {to}]\n\n" if test_to else "") + text)
+        for name, data in files:
+            mt = "application/pdf" if name.endswith(".pdf") else "text/csv"; m.add_attachment(data, maintype=mt.split("/")[0], subtype=mt.split("/")[1], filename=name)
         with smtplib.SMTP(os.environ["SMTP_HOST"], int(os.environ.get("SMTP_PORT", "587")), timeout=20) as srv:
             srv.starttls(context=ssl.create_default_context())
             if os.environ.get("SMTP_USER"): srv.login(os.environ["SMTP_USER"], os.environ.get("SMTP_PASS", ""))
@@ -334,6 +337,27 @@ def email_out(to, subject, text):
         return f"Emailed to {test_to or to}."
     except Exception as e:
         return f"The email could not be sent ({type(e).__name__}); it was delivered inside Tempo only."
+
+
+import files as FILES
+
+
+def reply_files(tid):
+    """Files the sender asked for (remittance advice, a list of open invoices), built from the records. Only for a vendor's own items."""
+    t, o = TK.get(tid), BY.get(tid)
+    if not t or not o: return []
+    c = E.build_ctx(t, P); vid = c.vendor_from_sender
+    if not vid: return []
+    kinds = FILES.wanted(t["subject"] + " " + " ".join(x["body"] for x in t["comments"]))
+    out = []
+    if "remittance" in kinds:
+        for e in o["_evidence"]:
+            b = P.bill_by_id.get(e.get("bill"))
+            if b and b["entity"] == vid:
+                r = FILES.remittance(b, P)
+                if r: out.append(r)
+    if "open" in kinds: out.append(FILES.open_items(vid, P, A.stage_of, A.KEYS))
+    return out
 
 
 def footer(d):
@@ -346,11 +370,14 @@ def deliver(d):
     """Put the reply where the sender will see it. An email that came in through Zendesk is answered on that same Zendesk
     ticket, so it lands in the sender's inbox in the thread they started. Anything else goes out by email when mail is set up.
     The vendor also always sees it under Messages on their Tempo page."""
-    t = TK.get(d.get("ticket_id")); text = d["text"] + footer(d)
+    t = TK.get(d.get("ticket_id")); files = reply_files(t["id"]) if t else []
+    d["attached"] = [n for n, _ in files]
+    text = d["text"] + (("\n\nAttached: " + ", ".join(d["attached"])) if files else "") + footer(d)
+    send_mail = lambda: email_out(d["to"], d["subject"], text, files) if files else email_out(d["to"], d["subject"], text)
     if t and t.get("_source") == "zendesk" and ZD.on:
-        try: return ZD.reply(t["id"], text)
-        except Exception as e: return f"Zendesk did not take the reply ({type(e).__name__}); " + email_out(d["to"], d["subject"], text)
-    return email_out(d["to"], d["subject"], text)
+        try: return ZD.reply(t["id"], text, files)
+        except Exception as e: return f"Zendesk did not take the reply ({type(e).__name__}); " + send_mail()
+    return send_mail()
 
 
 def send_message(mid, who):
@@ -390,7 +417,7 @@ def feedback_page(d, vote, sent=False):
 
 
 def vendor_messages(vid):
-    return [{"subject": x["subject"], "text": x["text"], "at": x["sent_at"]} for x in reversed(APPROVED_REPLIES) if x.get("vendor") == vid and x.get("sent_at")][:30]
+    return [{"subject": x["subject"], "text": x["text"], "at": x["sent_at"], "attached": x.get("attached") or []} for x in reversed(APPROVED_REPLIES) if x.get("vendor") == vid and x.get("sent_at")][:30]
 
 
 def approve_reply(tid, text, source, who):
@@ -1543,6 +1570,13 @@ class H(BaseHTTPRequestHandler):
         if p == "/favicon.ico": return self.send(200, open(os.path.join(ROOT, "webapp", "brand", "logo.png"), "rb").read(), "image/png", cache=True)
         m = re.fullmatch(r"/f/([0-9a-f]{12})/([yn])", p)
         if m: return self.send(200, feedback_page(feedback(m.group(1), m.group(2)), m.group(2)), "text/html; charset=utf-8")
+        if p == "/api/vendor/file":
+            q = dict(urllib.parse.parse_qsl(self.path.split("?", 1)[1] if "?" in self.path else "")); vid = vendor_id(q, w)
+            b = P.bill_by_id.get(q.get("id", ""))
+            r = (FILES.open_items(vid, P, A.stage_of, A.KEYS) if q.get("kind") == "open" else FILES.remittance(b, P) if b and b["entity"] == vid else None) if vid else None
+            if not r: return self.send(404, {"error": "That file is not available."})
+            self.send_response(200); self.send_header("Content-Type", "application/pdf" if r[0].endswith(".pdf") else "text/csv; charset=utf-8"); self.send_header("Content-Length", str(len(r[1])))
+            self.send_header("Content-Disposition", 'attachment; filename="' + r[0] + '"'); self.send_header("Cache-Control", "no-store"); self.send_header("X-Content-Type-Options", "nosniff"); self.end_headers(); self.wfile.write(r[1]); return
         if p == "/api/connections": return self.send(200, connections())
         if p.startswith("/api/docs/file/"):
             d = next((x for x in DOCS.items if x["id"] == p.rsplit("/", 1)[1] and x.get("source") == "upload"), None)

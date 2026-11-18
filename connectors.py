@@ -79,10 +79,20 @@ class Zendesk:
                               "created_at": c.get("created_at"), "attachments": [{"file_name": a.get("file_name"), "size": a.get("size"), "url": a.get("content_url")} for a in c.get("attachments") or []]}
                              for c in comments]}
 
-    def reply(self, ticket_id, text):
-        """A public comment on the ticket. Zendesk emails it to the requester and everyone copied, in the same thread."""
-        _http("PUT", f"{self.base}/api/v2/tickets/{int(ticket_id)}.json", self._h(), {"ticket": {"comment": {"body": text, "public": True}, "status": "pending"}})
-        return f"Posted to Zendesk ticket #{ticket_id}. Zendesk emails it to the sender in the same thread."
+    def upload(self, name, data):
+        """Attach a file. `data` is bytes or an open file; a file is streamed in chunks, so large files never sit in memory.
+        Returns Zendesk's upload token for the comment."""
+        size = len(data) if isinstance(data, (bytes, bytearray)) else os.fstat(data.fileno()).st_size
+        req = urllib.request.Request(f"{self.base}/api/v2/uploads.json?filename={urllib.parse.quote(name)}", data=data, method="POST",
+                                     headers={**self._h(), "Content-Type": "application/binary", "Content-Length": str(size), "Accept": "application/json"})
+        with urllib.request.urlopen(req, timeout=300) as r: return json.loads(r.read())["upload"]["token"]
+
+    def reply(self, ticket_id, text, files=()):
+        """A public comment on the ticket, with any files attached. Zendesk emails it to the requester and everyone copied, in the same thread."""
+        tokens = [self.upload(n, d) for n, d in files]
+        comment = {"body": text, "public": True, **({"uploads": tokens} if tokens else {})}
+        _http("PUT", f"{self.base}/api/v2/tickets/{int(ticket_id)}.json", self._h(), {"ticket": {"comment": comment, "status": "pending"}})
+        return f"Posted to Zendesk ticket #{ticket_id}" + (f" with {len(tokens)} file{'s' if len(tokens) > 1 else ''} attached" if tokens else "") + ". Zendesk emails it to the sender in the same thread."
 
     def test(self):
         me = _http("GET", f"{self.base}/api/v2/users/me.json", self._h()).get("user") or {}
