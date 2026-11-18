@@ -119,6 +119,9 @@ x = Who(); check("it works for vendors too, and ignores capitals and stray space
 check("it does not open an email that is not on file", Who().login("stranger@example.com", "Tempo")[0] == 403)
 check("it still respects the staff/vendor door", Who().req("/api/login", {"email": v1["remittanceEmail"], "password": "Tempo", "as": "staff"})[0] == 403)
 check("the sign-in page shows the password", J(Who().req("/api/me")[1])["hint"] == "Tempo")
+acts = J(f.req("/api/activity")[1])["items"]
+check("the activity log records sign-ins and wrong passwords, for Finance to review", any(x["action"] == "Signed in" for x in acts) and any(x["action"] == "Wrong password" for x in acts))
+check("staff outside Finance and vendors cannot read it", e.req("/api/activity")[0] == 403 and v.req("/api/activity")[0] in (401, 403))
 for _ in range(9): r = Who().login(ap, "wrong")
 check("repeated wrong passwords are slowed down", r[0] == 429)
 print("\nALL PASS" if ok else "\nSOME FAILED"); raise SystemExit(0 if ok else 1)

@@ -186,7 +186,7 @@ async threads(){stale('/api/threads');const d=await get('/api/threads');if(CUR!=
  if(cur)open(cur);else startNew();
  clearInterval(window._tp);window._tp=setInterval(()=>{if(CUR!=='threads')return clearInterval(window._tp);if(cur&&!pane.querySelector('textarea:focus'))open(cur)},8000)},
 
-async conn(d){d=d||await get('/api/connections');if(CUR!=='conn')return;const any=d.items.some(x=>x.on&&['zendesk','netsuite'].includes(x.key));
+async conn(d){d=d||await get('/api/connections');if(CUR!=='conn')return;const act_=el('div');const any=d.items.some(x=>x.on&&['zendesk','netsuite'].includes(x.key));
  const got=x=>x.got?[x.got.new_tickets&&x.got.new_tickets+' new emails',x.got.updated_tickets&&x.got.updated_tickets+' updated',x.got.answered&&x.got.answered+' answered automatically',...Object.entries(x.got.records||{}).map(([k,n])=>n+' '+k)].filter(Boolean).join(', ')||'no changes':'';
  const addr=u=>el('div',{class:'draft',style:'font-size:14px;padding:10px 14px;margin:6px 0 0;user-select:all'},location.origin+u);
  const redraw=r=>{_c.set('/api/connections',Promise.resolve(r));VIEWS.conn(r)};
@@ -210,7 +210,9 @@ async conn(d){d=d||await get('/api/connections');if(CUR!=='conn')return;const an
   return c}
  show(el('div',{},el('h1',{},'Connections'),el('p',{class:'sub'},d.source==='Live'?`Live data. Zendesk and NetSuite are checked every ${d.minutes} minutes.`:`Running on the sample data pack: ${d.tickets} emails and ${d.bills.toLocaleString()} invoices. Connect Zendesk and NetSuite to switch to live data.`)),
   any?el('div',{class:'row',style:'margin-bottom:16px'},el('button',{class:'btn sm',onclick:async e=>{e.currentTarget.disabled=true;e.currentTarget.textContent='Syncing…';const r=await api('/api/sync/now',{});_c.clear();redraw(r)}},'Sync now')):null,
-  el('div',{class:'grid',style:'grid-template-columns:repeat(auto-fit,minmax(320px,1fr))'},...d.items.map(card)))},
+  el('div',{class:'grid',style:'grid-template-columns:repeat(auto-fit,minmax(320px,1fr))'},...d.items.map(card)),act_);
+ api('/api/activity').then(r=>act_.replaceChildren(el('h2',{style:'margin-top:40px'},'Activity'),el('p',{class:'sub',style:'margin:0 0 14px'},'Who did what in Tempo: sign-ins, approvals, replies sent, and changes to settings and records. Kept for security reviews.'),
+  r.items.length?el('div',{class:'card',style:'overflow:auto;max-height:440px'},el('table',{},el('tr',{},...['When','Who','What',''].map(h=>el('th',{},h))),...r.items.map(e=>el('tr',{},el('td',{style:'white-space:nowrap'},e.at.slice(5,16)),el('td',{},e.who),el('td',{},el('b',{},e.action)),el('td',{class:'muted'},e.detail))))):el('div',{class:'card muted'},'Nothing yet.')))},
 
 async proof(){const d=await get('/api/tickets');if(CUR!=='proof')return;
  const T=d.tickets.length,cnt=k=>d.tickets.filter(t=>t.bucket===k).length,mix={none:cnt('none'),send:cnt('send'),approver:cnt('approver'),person:cnt('decide')+cnt('fraud')};
