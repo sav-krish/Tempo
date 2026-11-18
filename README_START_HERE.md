@@ -87,3 +87,8 @@ Full team guide: see the "NOVA x Orchestra: Team Guide" doc.
 - **AI model:** Gemini by default; set `AI_BASE_URL`, `AI_MODEL`, `AI_API_KEY` for any OpenAI-compatible model. Same fact checks either way.
 - **Activity log** (Connections): sign-ins, approvals, replies, and every change.
 - **Tests:** also `test_sms.py` and `test_replies.py`.
+
+## NEW (Nov 18): OAuth for Zendesk and NetSuite, vendor page redesign
+- **Zendesk** retires API tokens (all stop working April 30, 2027). Connect with OAuth: create a confidential OAuth client named Tempo, add the redirect URL shown on the Connections tab, enter the subdomain, client ID and secret, then press **Sign in with Zendesk**. Settings: `ZENDESK_CLIENT_ID`, `ZENDESK_CLIENT_SECRET` (or paste `ZENDESK_OAUTH_TOKEN` / `ZENDESK_REFRESH_TOKEN`).
+- **NetSuite** blocks new token-based integrations from 2027.1. Connect with OAuth 2.0 machine to machine: `NETSUITE_ACCOUNT`, `NETSUITE_CLIENT_ID`, `NETSUITE_CERT_ID`, `NETSUITE_PRIVATE_KEY` (the PEM; `\n` escapes are fine). Tempo signs a PS256 JWT and renews the 60-minute token itself; nothing extra to install.
+- **Vendor page:** one summary strip (balance and stage counts that filter), tabs for Invoices, Messages, Documents and Updates, and invoices as a table that opens per row.
