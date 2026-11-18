@@ -353,6 +353,7 @@ def send_message(mid, who):
     if not d or not who or who["role"] != "ap": return {"ok": False, "message": "That message cannot be sent."}
     if d.get("sent_at"): return {"ok": True, "already": True, **d}
     d.update({"status": "Sent", "sent_at": dt.datetime.now().isoformat(timespec="minutes").replace("T", " "), "sent_by": who.get("name") or "Reviewer", "delivery": deliver(d)})
+    if d.get("vendor") and text_vendor(d["vendor"], f"Orchestra AP replied to you: \"{d['subject'][:60]}\". It is in your email and at {A.SITE}/vendor", "reply"): d["delivery"] += " The vendor was also texted."
     save_outbox()
     return {"ok": True, **d}
 
@@ -571,6 +572,9 @@ def my_approve(body, who):
                     try: d["netsuite"] = NS.approve(bid)
                     except Exception as e: d["netsuite"] = f"Not written to NetSuite yet ({type(e).__name__}); it is recorded in Tempo."
                 b = P.bill_by_id[bid]
+                if A.stage_of(b, P) == 1:
+                    body_ = stage_text(b, "approved")
+                    if body_: text_vendor(b["entity"], body_, "approved")
                 if "approved" in A.load_prefs().get(str(b["entity"]), []) and A.stage_of(b, P) == 1:       # the vendor asked to hear about this stage
                     note = A.vendor_notice(b, P, "approved")
                     if note: LIVE_OUTBOX.insert(0, {**note, "status": "DRAFT - not sent", "at": d["at"][:16].replace("T", " ")})
@@ -738,6 +742,7 @@ def apply_sync(records, tickets, source):
     """Fold fresh records and tickets into the running app. Tickets already in Tempo are updated (new replies in the thread);
     new ones join the inbox marked New. Approvals made in Tempo stay applied until the record itself catches up."""
     with LOCK:
+        before = {b["internalId"]: A.stage_of(b, P) for b in P.bills if str(b["entity"]) in SMS} if SMS else {}
         n = P.merge(records or {})
         added = updated = 0; fresh = []
         for t in tickets or []:
@@ -752,6 +757,7 @@ def apply_sync(records, tickets, source):
                 b = P.bill_by_id.get(bid)
                 if b and b["approvalStatus"] != "Approved": ORIG.pop(bid, None); set_approved(bid, True)
             recompute()
+            if before: text_stage_changes(before)
         for tid in fresh: file_attachments(TK[tid])
         auto = auto_answer(fresh)
     return {"records": n, "new_tickets": added, "updated_tickets": updated, "answered": auto}
@@ -823,6 +829,12 @@ CONNECTORS = {
                   "Incoming Webhooks: turn it on, press Add New Webhook to Workspace, choose the channel, and copy the webhook URL.",
                   "Slash Commands, Create New Command: command /tempo, Request URL below, short description Where an invoice stands.",
                   "Basic Information, App Credentials: copy the Signing Secret.", "Install the app to your workspace, enter both values, press Save and connect, then Test. Test posts a hello to the channel."]},
+    "sms": {"name": "Text messages", "role": "Vendors who add a mobile number get their updates by text, and can text an invoice number for its status", "fields": [
+        F("TWILIO_ACCOUNT_SID", "Account SID", "Starts with AC"), F("TWILIO_AUTH_TOKEN", "Auth token", "", True), F("TWILIO_FROM", "Sending number", "e.g. +15125550100")],
+        "steps": ["Sign up at twilio.com. In the Console, copy the Account SID and Auth Token from the home page.",
+                  "Phone Numbers, Buy a number: pick one that can send SMS. In the US, register it for business texting (Messaging, Regulatory compliance, A2P 10DLC: a brand and one campaign); carriers block unregistered business texts.",
+                  "Open the number, and under Messaging, set A message comes in to Webhook, HTTP POST, with the address below.",
+                  "Enter the three values, press Save and connect, then Test. Vendors can now add their number on their Tempo page."]},
     "email": {"name": "Email", "role": "Sends replies by email when Zendesk is not connected", "fields": [
         F("SMTP_HOST", "Mail server", "smtp.gmail.com or smtp.office365.com"), F("SMTP_PORT", "Port", "Usually 587", optional=True), F("SMTP_USER", "Username", "Usually the full email address"),
         F("SMTP_PASS", "Password", "For Gmail, an app password", True), F("MAIL_FROM", "Send from", "e.g. ap@orchestra.com"), F("MAIL_TEST_TO", "Send everything to", "For demos: your own address, so no vendor is emailed", optional=True)],
@@ -842,9 +854,9 @@ def _saved():
 
 def apply_connections():
     """Rebuild every connection from Render's settings plus anything saved in Tempo."""
-    global ZD, NS, SYNC_KEY, SLACK_HOOK, SLACK_SECRET, MAIL_ON, AI
+    global ZD, NS, SYNC_KEY, SLACK_HOOK, SLACK_SECRET, MAIL_ON, AI, TW
     for k, v in _saved().items(): os.environ[k] = v
-    ZD, NS = CX.Zendesk(), CX.NetSuite()
+    ZD, NS, TW = CX.Zendesk(), CX.NetSuite(), CX.Twilio()
     SYNC_KEY, SLACK_HOOK, SLACK_SECRET = os.environ.get("SYNC_KEY", ""), os.environ.get("SLACK_WEBHOOK_URL", ""), os.environ.get("SLACK_SIGNING_SECRET", "")
     MAIL_ON = bool(os.environ.get("SMTP_HOST") and os.environ.get("MAIL_FROM"))
     if bool(os.environ.get("GEMINI_API_KEY")) != AI.available: AI = E.AIReader(cache_dir=os.path.join(ROOT, ".llm_cache"))
@@ -892,6 +904,7 @@ def test_connection(body, who):
                 srv.starttls(context=ssl.create_default_context())
                 if os.environ.get("SMTP_USER"): srv.login(os.environ["SMTP_USER"], os.environ.get("SMTP_PASS", ""))
             return {"ok": True, "message": "Signed in to the mail server. Nothing was sent."}
+        if k == "sms": return {"ok": TW.on, "message": TW.test() if TW.on else "Not set up yet."}
         if k == "push": return {"ok": bool(SYNC_KEY), "message": "Ready. Pushes with this key are accepted." if SYNC_KEY else "Make a key first."}
     except urllib.error.HTTPError as e:
         return {"ok": False, "message": f"Refused ({e.code}). Check the values: {e.reason}."}
@@ -902,13 +915,13 @@ def test_connection(body, who):
 
 def connections():
     src = "Live" if (ZD.on or NS.on or SYNC["push"].get("at")) else "Sample data pack"
-    on = {"zendesk": ZD.on, "netsuite": NS.on, "push": bool(SYNC_KEY), "slack": bool(SLACK_HOOK), "email": MAIL_ON, "gemini": AI.available}
+    on = {"zendesk": ZD.on, "netsuite": NS.on, "push": bool(SYNC_KEY), "slack": bool(SLACK_HOOK), "sms": TW.on, "email": MAIL_ON, "gemini": AI.available}
     saved = _saved(); items = []
     for key, c in CONNECTORS.items():
         fields = [{**f, "set": bool(os.environ.get(f["name"])), "value": "" if f["secret"] else os.environ.get(f["name"], ""), "here": f["name"] in saved} for f in c["fields"]]
         items.append({"key": key, "name": c["name"], "role": c["role"], "on": on[key], **SYNC.get(key, {}), "fields": fields, "steps": c["steps"], "saved_here": any(f["here"] for f in fields)})
     return {"source": src, "minutes": SYNC_MIN, "tickets": len(P.tickets), "bills": len(P.bills), "items": items, "site": A.SITE,
-            "urls": {"push": "/api/sync/push", "slack": "/api/slack/command"}}
+            "urls": {"push": "/api/sync/push", "slack": "/api/slack/command", "sms": "/api/sms/inbound"}}
 
 
 # ----------------------------------------------------------------------------- answer verified status emails automatically (Finance switches this on)
@@ -1227,6 +1240,125 @@ def vendor_notice_approve(body, who):
     return {"ok": True, "at": d["at"], "id": d["id"]}
 
 
+# ----------------------------------------------------------------------------- text messages to and from vendors
+# A vendor adds a mobile number on their page, confirms it with a 6-digit code, and picks what to be texted about.
+# Texts are built from the same fact-checked line as the emails. A vendor can also text an invoice number to get its status,
+# or text anything else, which becomes a ticket in the inbox. STOP stops all texts at once.
+SMS_FILE, TEXT_FILE = os.path.join(A.STATE_DIR, "sms.json"), os.path.join(A.STATE_DIR, "texts.jsonl")
+SMS, TEXTS = _load(SMS_FILE, {}), []
+if os.path.exists(TEXT_FILE): TEXTS = [json.loads(l) for l in open(TEXT_FILE) if l.strip()][-2000:]
+TW = CX.Twilio()
+SMS_EVENTS = {**A.EVENTS, "reply": "We reply to one of your emails"}
+STOP_WORDS, START_WORDS = {"stop", "stopall", "unsubscribe", "cancel", "end", "quit"}, {"start", "unstop", "yes"}
+HUMAN = re.compile(r"\b(person|human|someone|agent|representative|call me|talk to)\b", re.I)
+
+
+def _sms_save(): os.makedirs(A.STATE_DIR, exist_ok=True); json.dump(SMS, open(SMS_FILE, "w"))
+
+
+def text_log(vid, to, body, direction, status):
+    t = {"vendor": str(vid), "to": to, "body": body, "dir": direction, "status": status, "at": _now()}
+    TEXTS.append(t); os.makedirs(A.STATE_DIR, exist_ok=True); open(TEXT_FILE, "a").write(json.dumps(t) + "\n"); return t
+
+
+def text_raw(vid, phone, body):
+    if TW.on:
+        try: TW.send(phone, body); return text_log(vid, phone, body, "out", "Sent")
+        except Exception as e: return text_log(vid, phone, body, "out", f"Not sent ({type(e).__name__})")
+    return text_log(vid, phone, body, "out", "Shown in Tempo (texting is not connected)")
+
+
+def text_vendor(vid, body, event=None):
+    """Text a vendor, only if they confirmed their number, did not text STOP, and asked for this kind of update."""
+    p = SMS.get(str(vid))
+    if not p or not p.get("verified") or p.get("stopped") or (event and event not in p.get("events", [])): return None
+    return text_raw(vid, p["phone"], body + " Reply STOP to stop texts.")
+
+
+def stage_text(b, event):
+    line, _, ev = E.line_for(b, P)
+    if not line or E.validate({"output_type": "draft_reply", "text": line, "_evidence": [ev]}, P): return None
+    return f"Orchestra AP: {SMS_EVENTS[event]} ({b['tranId']}). {line} {A.SITE}/vendor"
+
+
+def text_stage_changes(before):
+    """After records change, text each subscribed vendor whose invoice moved to a stage they asked about."""
+    n = 0
+    for b in P.bills:
+        vid = str(b["entity"])
+        if vid not in SMS: continue
+        now = A.stage_of(b, P)
+        if now is None or before.get(b["internalId"]) == now: continue
+        body = stage_text(b, A.KEYS[now])
+        if body and text_vendor(vid, body, A.KEYS[now]): n += 1
+    return n
+
+
+def sms_view(vid):
+    p = SMS.get(str(vid)) or {}
+    ph = p.get("phone", "")
+    return {"phone": ph[:-4].replace(ph[2:-4], "•" * len(ph[2:-4])) + ph[-4:] if ph else "", "verified": bool(p.get("verified")), "pending": bool(p.get("code")) and not p.get("verified"),
+            "stopped": bool(p.get("stopped")), "events": p.get("events", []), "all_events": SMS_EVENTS, "connected": TW.on,
+            "texts": [t for t in TEXTS if t["vendor"] == str(vid)][-40:]}
+
+
+def vendor_sms(body, who):
+    vid = vendor_id(body, who)
+    if not vid: return {"ok": False, "message": "Please sign in again."}
+    act = body.get("action"); p = SMS.setdefault(str(vid), {}); out = {}
+    if act == "start":
+        ph = CX.e164(body.get("phone"))
+        if not ph: return {"ok": False, "message": "Enter a mobile number. Outside the US, start with + and the country code.", **sms_view(vid)}
+        if any(x.get("phone") == ph and k != str(vid) and x.get("verified") for k, x in SMS.items()): return {"ok": False, "message": "That number is already used by another vendor.", **sms_view(vid)}
+        code = f"{secrets.randbelow(1000000):06d}"
+        p.update({"phone": ph, "verified": False, "code": hashlib.sha256(code.encode()).hexdigest(), "code_at": time.time(), "tries": 0, "stopped": False})
+        p.setdefault("events", ["scheduled", "sent", "paid", "reply"])
+        text_raw(vid, ph, f"Orchestra AP: your Tempo code is {code}. It expires in 10 minutes.")
+        if not TW.on: out["demo_code"] = code                     # texting not connected: show the code so the demo still works
+    elif act == "verify":
+        if not p.get("code") or time.time() - p.get("code_at", 0) > 600: return {"ok": False, "message": "That code has expired. Send a new one.", **sms_view(vid)}
+        p["tries"] = p.get("tries", 0) + 1
+        if p["tries"] > 5: p.pop("code", None); _sms_save(); return {"ok": False, "message": "Too many tries. Send a new code.", **sms_view(vid)}
+        if not hmac.compare_digest(hashlib.sha256(str(body.get("code", "")).strip().encode()).hexdigest(), p["code"]): _sms_save(); return {"ok": False, "message": "That code does not match.", **sms_view(vid)}
+        p.update({"verified": True, "verified_at": _now()}); p.pop("code", None)
+        text_raw(vid, p["phone"], f"Orchestra AP: texts are on for {P.vendor_by_id[str(vid)]['companyName']}. Text an invoice number any time for its status. Reply STOP to stop.")
+    elif act == "events": p["events"] = [e for e in (body.get("events") or []) if e in SMS_EVENTS]
+    elif act == "remove": SMS.pop(str(vid), None)
+    elif act == "simulate":                                       # the "text us" box on the vendor page: same path as a real incoming text
+        if not p.get("verified"): return {"ok": False, "message": "Confirm your number first.", **sms_view(vid)}
+        sms_reply(p["phone"], str(body.get("text") or "")[:600])
+    _sms_save()
+    return {"ok": True, **out, **sms_view(vid)}
+
+
+def sms_reply(phone, text):
+    """Answer one incoming text. Returns the reply (or None for no reply). Logs both sides."""
+    vid = next((k for k, x in SMS.items() if x.get("phone") == phone and x.get("verified")), None)
+    if not vid: return "Orchestra AP: we could not match this number to a vendor. Add it on your Tempo page, or email ap@orchestra."
+    text_log(vid, phone, text, "in", "Received"); w = text.strip().lower(); p = SMS[vid]
+    if w in STOP_WORDS: p["stopped"] = True; _sms_save(); return None                 # the carrier sends the opt-out confirmation
+    if w in START_WORDS: p["stopped"] = False; _sms_save(); reply = "Orchestra AP: texts are back on. Reply STOP to stop."
+    elif w in ("help", "info"): reply = f"Orchestra AP: text an invoice number for its status, or PERSON to reach our team. Track everything at {A.SITE}/vendor. Reply STOP to stop."
+    else:
+        mine = [b for b in lookup(text)["bills"] if str(b["vendor_id"]) == vid] if not HUMAN.search(text) else []
+        if mine:
+            b = mine[0]; reply = f"Orchestra AP: {b['invoice']}: {b['line'] or 'a person is checking this one and will follow up by email.'}"
+        else:
+            v = P.vendor_by_id[vid]
+            r = intake({"sender": v["remittanceEmail"], "name": v["companyName"], "subject": "Text message from " + phone, "body": text})
+            reply = "Orchestra AP: thanks, our team has your message and will reply by email." + (" We could not find that invoice under your account." if not HUMAN.search(text) and re.search(r"\d{4,}", text) else "")
+    return text_log(vid, phone, reply, "out", "Sent" if TW.on else "Shown in Tempo (texting is not connected)")["body"]
+
+
+def sms_inbound(raw, headers):
+    params = dict(urllib.parse.parse_qsl(raw.decode()))
+    if not TW.on or not TW.valid(A.SITE + "/api/sms/inbound", params, headers.get("X-Twilio-Signature")):
+        return 403, b"<Response/>"
+    reply = sms_reply(CX.e164(params.get("From")) or "", params.get("Body", ""))
+    esc = lambda x: x.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    return 200, ("<?xml version=\"1.0\" encoding=\"UTF-8\"?><Response>" + (f"<Message>{esc(reply)}</Message>" if reply else "") + "</Response>").encode()
+
+
 def vendor_prefs(body, who=None):
     vid = who["id"] if who and who["role"] == "vendor" else (vid_of(body.get("token")) if not AUTH_ON else None)
     if not vid: return {"ok": False, "message": "Please sign in again."}
@@ -1240,7 +1372,7 @@ def automations():
 
 
 VENDOR_OK = re.compile(r"^/($|vendor$|favicon\.ico$|art\.js$|app\.css$|theme\.css$|brand/|fonts/|api/vendor/)")
-PUBLIC = re.compile(r"^/($|login$|favicon\.ico$|art\.js$|app\.css$|theme\.css$|brand/|fonts/|api/login$|api/logout$|api/me$|api/sync/push$|api/slack/command$)")
+PUBLIC = re.compile(r"^/($|login$|favicon\.ico$|art\.js$|app\.css$|theme\.css$|brand/|fonts/|api/login$|api/logout$|api/me$|api/sync/push$|api/slack/command$|api/sms/inbound$)")
 EMPLOYEE_OK = re.compile(r"^/(team$|api/threads(/new|/post|/[0-9a-f]+)?$|api/my$|api/my/approve$|api/my/tickets$|api/my/invoice/[^/]+$|api/ticket/\d+$|api/ai_assist$|api/help$|api/status$)")
 PAGES = {"/": "landing.html", "/team": "index.html", "/vendor": "vendor.html", "/login": "landing.html"}
 TYPES = {".js": "text/javascript", ".css": "text/css", ".png": "image/png", ".svg": "image/svg+xml", ".woff2": "font/woff2", ".html": "text/html; charset=utf-8"}
@@ -1389,6 +1521,8 @@ class H(BaseHTTPRequestHandler):
             if n > 8_000_000: return self.send(413, {"error": "That file is too big."})
             raw = self.rfile.read(n)
             if self.path == "/api/slack/command": return self.send(*slack_command(raw, self.headers))
+            if self.path == "/api/sms/inbound":
+                code, xml = sms_inbound(raw, self.headers); return self.send(code, xml, "text/xml")
             body = json.loads(raw or b"{}"); w = self.who()
             if self.path == "/api/login":
                 if not AUTH_ON: return self.send(200, {"ok": True, "go": "/team"})
@@ -1402,6 +1536,7 @@ class H(BaseHTTPRequestHandler):
             if self.path == "/api/sync/now": return self.send(200, {"ok": True, "result": sync_all(), **connections()})
             if self.path == "/api/settings": return self.send(200, save_settings(body, w))
             if self.path == "/api/vendor/docs": return self.send(200, vendor_docs(body, w))
+            if self.path == "/api/vendor/sms": return self.send(200, vendor_sms(body, w))
             if self.path == "/api/docs/request": return self.send(200, doc_request(body, w))
             if self.path == "/api/docs/review":
                 if not w or w["role"] != "ap": return self.send(403, {"ok": False})
