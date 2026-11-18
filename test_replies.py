@@ -11,7 +11,7 @@ def check(name, cond):
 def call(method, path, body=b"", headers=None):
     c = http.client.HTTPConnection("127.0.0.1", port, timeout=30); c.request(method, path, body=body, headers=headers or {}); r = c.getresponse(); out = r.read(); c.close(); return r.status, out
 
-OUT = []; S.email_out = lambda to, subject, text: OUT.append(text) or "captured"
+OUT, FILES_OUT = [], []; S.email_out = lambda to, subject, text, files=(): OUT.append(text) or FILES_OUT.append(files) or "captured"
 AP = {"role": "ap", "name": "Ulla Abernathy", "email": "ulla@x"}
 tid = next(t["id"] for t in S.P.tickets if S.BY[t["id"]]["output_type"] == "draft_reply")
 d, probs = S.approve_reply(tid, None, "standard", AP); S.send_message(d["id"], AP)
@@ -33,4 +33,17 @@ check("a second note on the same link does not open another ticket", call("POST"
 check("a made-up link changes nothing", b"expired" in call("GET", "/f/000000000000/y")[1])
 a = S.automations()["feedback"]
 check("Automations counts the answers and shows the notes", a["yes"] == 1 and a["no"] == 1 and "remittance" in a["notes"][0]["note"])
+paid = next(b for b in S.P.bills if S.E.bill_state(b, S.P)[0] == "paid"); v = S.P.vendor_by_id[paid["entity"]]
+r = S.intake({"sender": v["remittanceEmail"], "subject": "Remittance", "body": f"Hi, could you send the remittance advice for {paid['tranId']}? Thanks"})
+t3 = r["items"][0]["id"]; det = S.detail(t3)
+check("an email asking for remittance advice shows the PDF that will be attached", det["files"] and det["files"][0]["name"] == f"Remittance_{paid['tranId']}.pdf")
+d4, _ = S.approve_reply(t3, None, "standard", AP); S.send_message(d4["id"], AP)
+check("the reply goes out with the PDF attached, built from the payment record", FILES_OUT[-1] and FILES_OUT[-1][0][1].startswith(b"%PDF") and paid["tranId"].encode() in FILES_OUT[-1][0][1] and "Attached: Remittance_" in OUT[-1])
+tok = S.vtoken(paid["entity"])
+code, body = call("GET", f"/api/vendor/file?kind=remittance&id={paid['internalId']}&token={tok}")
+check("vendors can download the remittance advice for their own paid invoice", code == 200 and body.startswith(b"%PDF"))
+other = next(b for b in S.P.bills if b["entity"] != paid["entity"] and S.E.bill_state(b, S.P)[0] == "paid")
+check("but never for another vendor's invoice", call("GET", f"/api/vendor/file?kind=remittance&id={other['internalId']}&token={tok}")[0] == 404)
+code, body = call("GET", f"/api/vendor/file?kind=open&token={tok}")
+check("the open-invoices CSV lists only unpaid items", code == 200 and body.startswith(b"Invoice,") and paid["tranId"].encode() not in body)
 print("\nALL PASS" if ok else "\nSOME FAILED"); raise SystemExit(0 if ok else 1)

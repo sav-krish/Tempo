@@ -103,6 +103,17 @@ put = [x for x in SEEN if x[0] == "PUT"][-1]
 check("with it on, a verified status email is answered on its Zendesk thread straight away", r["got"]["answered"] == 1 and put[1] == "/api/v2/tickets/990011.json")
 check("a bank-change email and a threat are never answered automatically", not any(x.get("ticket_id") in (990012, 990013) for x in S.APPROVED_REPLIES))
 check("the automatic reply is marked as sent by Tempo", any(x.get("ticket_id") == 990011 and x.get("auto") and x["sent_by"] == "Tempo (automatic)" for x in S.APPROVED_REPLIES))
+UPL = []
+_orig = Fake.do_POST
+def _post(self):
+    if self.path.startswith("/api/v2/uploads.json"):
+        n = int(self.headers.get("Content-Length", 0)); UPL.append((self.path, self.rfile.read(n))); return self._out(201, {"upload": {"token": "tok123"}})
+    return _orig(self)
+Fake.do_POST = _post
+big = b"%PDF" + b"x" * 3_000_000
+msg = S.ZD.reply(990001, "Here is your remittance advice.", [("Remittance_INV-70001.pdf", big)])
+put = [x for x in SEEN if x[0] == "PUT"][-1]
+check("files go to Zendesk through its upload API and are attached to the reply", UPL and len(UPL[-1][1]) == len(big) and "Remittance_INV-70001.pdf" in UPL[-1][0] and put[3]["ticket"]["comment"]["uploads"] == ["tok123"] and "1 file attached" in msg)
 tba = S.CX.NetSuite({"NETSUITE_ACCOUNT": "1234567_SB1", "NETSUITE_CONSUMER_KEY": "ck", "NETSUITE_CONSUMER_SECRET": "cs", "NETSUITE_TOKEN_ID": "ti", "NETSUITE_TOKEN_SECRET": "ts"})
 h = tba._auth("POST", tba.base + "/services/rest/query/v1/suiteql?limit=1000&offset=0")["Authorization"]
 check("token-based auth signs with HMAC-SHA256 for the right account", tba.on and tba.base == "https://1234567-sb1.suitetalk.api.netsuite.com" and 'realm="1234567_SB1"' in h and "HMAC-SHA256" in h and "oauth_signature=" in h)
