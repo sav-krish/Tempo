@@ -52,4 +52,14 @@ check("/tempo INV-… in Slack answers where the invoice stands", code == 200 an
 check("a request not signed by Slack, or an old one, is refused", slack(bill["bill"], "wrong")[0] == 401 and slack(bill["bill"], age=900)[0] == 401)
 n = len(S.thread_get(r["id"], ap)["msgs"]); code, out = slack(f"note {bill['bill']} Chased the approver on the phone.")
 check("/tempo note adds a note from Slack to the invoice's thread", code == 200 and len(S.thread_get(r["id"], ap)["msgs"]) == n + 1 and S.thread_get(r["id"], ap)["msgs"][-1]["source"] == "slack")
+g2 = S.A.approver_digests(P)[2]; b2 = g2["bills"][0]; ap2 = {"role": "employee", "email": g2["email"].lower(), "name": g2["approver"]}
+t3 = S.thread_new({"kind": "invoice", "ref": b2["bill"], "text": "Can you look at this one today?"}, ap)["id"]
+check("a thread shows who it is waiting on (the approver who has not answered)", S.thread_get(t3, ap)["waiting"]["names"] == [g2["approver"]])
+check("and the list shows it too", next(x for x in S.thread_list(ap)["threads"] if x["id"] == t3)["waiting"]["names"] == [g2["approver"]])
+S.thread_act({"id": t3, "text": "It is waiting on purchase order PO-77120. I will approve once that is in."}, ap2)
+sug = S.thread_get(t3, ap)["suggestion"]
+check("a PO number said in the thread is offered as an update to the record", sug and sug["value"] == "PO-77120" and sug["invoice"] == b2["bill"])
+check("only Finance sees and applies record updates", S.thread_get(t3, ap2)["suggestion"] is None and not S.thread_apply({"id": t3, "value": "PO-77120"}, ap2)["ok"])
+r = S.thread_apply({"id": t3, "value": "PO-77120"}, ap)
+check("applying it writes the PO to the invoice and notes it in the thread", r["ok"] and P.bill_by_id[b2["id"]]["poNumber"] == "PO-77120" and "Added PO number PO-77120" in r["msgs"][-1]["text"] and r["suggestion"] is None)
 print("\nALL PASS" if ok else "\nSOME FAILED"); raise SystemExit(0 if ok else 1)
