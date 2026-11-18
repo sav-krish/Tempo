@@ -1153,9 +1153,36 @@ def vendor_id(body, who):
     return None
 
 
+def record_updated(b):
+    """When this invoice's record last changed: NetSuite's own date when synced, otherwise the latest dated event on it."""
+    if b.get("lastModified"): return b["lastModified"][:10]
+    ds = [b["tranDate"]] + [x for p in P.pay_by_bill.get(b["internalId"], []) for x in (p.get("tranDate"), p.get("custbody_released_date"), p.get("custbody_settled_date")) if x]
+    ds += [r["run_date"] for r in P.run_by_bill.get(b["internalId"], []) if r.get("run_date")]
+    ap = APPROVED.get(b["internalId"])
+    if ap: ds.append(ap["at"][:10])
+    return max(d for d in ds if d)
+
+
+def vendor_ask(body, who):
+    """A vendor asks about ONE invoice from their page. It arrives in the AP inbox like an email, with the invoice already named,
+    so nobody has to work out who they are or which invoice they mean."""
+    vid = vendor_id(body, who); b = P.bill_by_id.get(str(body.get("id")))
+    if not vid or not b or b["entity"] != vid: return {"ok": False, "message": "That invoice is not on your account."}
+    q = (body.get("question") or "").strip()[:3000]
+    if not q and not body.get("person"): return {"ok": False, "message": "Write your question first."}
+    v = P.vendor_by_id[vid]; person = bool(body.get("person"))
+    r = intake({"sender": (who or {}).get("email") or v["remittanceEmail"], "name": v["companyName"], "subject": f"Question about invoice {b['tranId']}" + (" (asked for a person)" if person else ""),
+                "body": f"Invoice {b['tranId']}. " + (q or "Please have a person contact me about this invoice.") + (" I would like to talk to a person." if person and q else "")})
+    tid = r["items"][0]["id"] if r.get("ok") else None
+    if tid and person:
+        seniors, staff = team(); fixed = _load(OWNER_FILE, {}); fixed[str(tid)] = staff[0]["email"] if staff else ""
+        os.makedirs(A.STATE_DIR, exist_ok=True); json.dump(fixed, open(OWNER_FILE, "w")); _memo.pop("owners", None)
+    return {"ok": bool(tid), "message": "Sent. A person on our team will reply by email." if person else "Sent. You will get a reply by email" + (" and by text." if (SMS.get(str(vid)) or {}).get("verified") else ".")}
+
+
 def vendor_invoices(body, who=None):
     """Vendor view: ONLY this vendor's invoices: stage, the dates from the records, and the fact-checked status line.
-    No approver, no amounts, no bank details, no other vendors."""
+    Shows balance, status and when the record changed (what Orchestra said vendors may see). No approver names, no bank details, no other vendors, no lifetime totals."""
     vid = vendor_id(body, who)
     if not vid: return {"ok": False, "message": "Please sign in again."}
     rows, counts = [], {k: 0 for k in A.KEYS + ["review"]}
@@ -1164,9 +1191,12 @@ def vendor_invoices(body, who=None):
         s = A.stage_of(b, P); line, _, _ = E.line_for(b, P); kd = A.key_date(b, P)
         status = A.KEYS[s] if s is not None else "review"; counts[status] += 1
         rows.append({"id": b["internalId"], "invoice": b["tranId"], "date": E.fdate(b["tranDate"]), "due": E.fdate(b["dueDate"]), "sort": b["tranDate"], "step": s, "status": status,
+                     "amount": float(b["userTotal"] or 0), "currency": b.get("currency") or "USD", "updated": E.fdate(record_updated(b)),
                      "key_label": kd[0] if kd else None, "key_date": kd[1] if kd else None, "line": line or "A person at Accounts Payable is looking at this invoice and will follow up."})
     rows.sort(key=lambda r: (r["step"] if r["step"] is not None else -1, r["sort"]))
+    open_rows = [r for r in rows if r["status"] not in ("paid", "sent")]       # money not yet on its way
     return {"ok": True, "vendor": P.vendor_by_id[vid]["companyName"], "steps": A.STAGES, "keys": A.KEYS, "invoices": rows, "counts": counts, "total": len(rows),
+            "balance": round(sum(r["amount"] for r in open_rows), 2), "balance_count": len(open_rows),
             "as_of": E.fdate(E.SNAPSHOT.isoformat()), "messages": vendor_messages(vid), "prefs": A.load_prefs().get(vid, []), "events": A.EVENTS, "staff": bool(who and who["role"] == "ap" and AUTH_ON)}
 
 
@@ -1539,6 +1569,7 @@ class H(BaseHTTPRequestHandler):
             if self.path == "/api/settings": return self.send(200, save_settings(body, w))
             if self.path == "/api/vendor/docs": return self.send(200, vendor_docs(body, w))
             if self.path == "/api/vendor/sms": return self.send(200, vendor_sms(body, w))
+            if self.path == "/api/vendor/ask": return self.send(200, vendor_ask(body, w))
             if self.path == "/api/docs/request": return self.send(200, doc_request(body, w))
             if self.path == "/api/docs/review":
                 if not w or w["role"] != "ap": return self.send(403, {"ok": False})
