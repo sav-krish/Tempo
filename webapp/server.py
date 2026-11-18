@@ -37,8 +37,9 @@ def match(tid):
 # ----------------------------------------------------------------------------- who handles each email
 # Seniors take the emails that need judgement or diplomacy (fraud, threats, an executive copied, money that went missing).
 # Routine work is shared out so the AP specialists carry the same load. Emails that need no reply, or that Tempo answered, sit with Tempo.
-SENIOR_RULES = {"fraud", "holding_threat", "holding_exec_cc", "paid_not_received", "records_conflict", "returned", "early_or_fee", "unauthorized"}
-SENIOR_TITLE = re.compile(r"chief|director|controller|manager|head|lead|senior|vp|vice president", re.I)
+RULES = json.load(open(os.path.join(ROOT, "webapp", "rules.json")))           # Orchestra's rules, kept outside the code so they move with them
+SENIOR_RULES = set(RULES["needs_senior"])
+SENIOR_TITLE = re.compile(RULES["senior_titles"], re.I)
 OWNER_FILE = os.path.join(A.STATE_DIR, "owners.json")
 
 
@@ -139,8 +140,9 @@ def live(body):
 
 def radar():
     rows = A.pending_rows(P); groups = memo("digests", lambda: A.approver_digests(P))
+    for g in groups: g["median_wait"] = st.median([b["age"] for b in g["bills"]])
     top5 = sum(g["count"] for g in groups[:5])
-    return {"total": len(rows), "amount": round(sum(r["amount"] for r in rows)), "median_age": st.median(r["age"] for r in rows), "over14": sum(r["age"] > 14 for r in rows),
+    return {"calendar": payment_calendar(), "total": len(rows), "amount": round(sum(r["amount"] for r in rows)), "median_age": st.median(r["age"] for r in rows), "over14": sum(r["age"] > 14 for r in rows),
             "past_due": sum(1 for r in rows if r["past_due"]), "past_due_amount": round(sum(r["amount"] for r in rows if r["past_due"])), "top5_share": round(top5 / len(rows), 3), "groups": groups}
 
 
@@ -607,12 +609,42 @@ def my_group(who):
     return next((x for x in memo("digests", lambda: A.approver_digests(P)) if x["email"].lower() == who["email"]), None)
 
 
+# ----------------------------------------------------------------------------- payment calendar: the next run, the cut-off to make it, and bank holidays
+from zoneinfo import ZoneInfo
+
+
+def payment_calendar(today=None):
+    cfg = RULES["payment_cutoff"]; tz = ZoneInfo(cfg["timezone"]); now = dt.datetime.now(tz)
+    today = today or max(now.date(), E.SNAPSHOT)
+    hol = {dt.date.fromisoformat(h["date"]): h["name"] for h in RULES["bank_holidays"]}
+    busy = lambda d: d.weekday() < 5 and d not in hol
+    runs = sorted({dt.date.fromisoformat(r["run_date"]) for r in P.runs if r["run_status"] == "Scheduled"})
+    hh, mm = map(int, cfg["time"].split(":")); nxt = None
+    for run in runs:
+        cut = run
+        for _ in range(cfg["business_days_before_run"]):
+            cut -= dt.timedelta(days=1)
+            while not busy(cut): cut -= dt.timedelta(days=1)
+        cutoff = dt.datetime(cut.year, cut.month, cut.day, hh, mm, tzinfo=tz)
+        if cutoff > now: nxt = (run, cutoff); break
+    soon = [(d, n) for d, n in sorted(hol.items()) if today <= d <= today + dt.timedelta(days=14)]
+    fmt = lambda d: d.strftime("%A, %B ") + str(d.day)
+    out = {"today": today.isoformat(), "holidays": [{"date": d.isoformat(), "name": n, "label": f"{fmt(d)} is {n}: banks are closed and no payments go out."} for d, n in soon]}
+    if nxt:
+        run, cutoff = nxt; left = cutoff - now
+        out.update({"run": run.isoformat(), "run_label": fmt(run), "cutoff": cutoff.isoformat(), "cutoff_label": f"{fmt(cutoff.date())}, {cutoff.strftime('%-I:%M %p').lower()} {cfg['timezone_label']}",
+                    "hours_left": round(left.total_seconds() / 3600, 1)})
+    return out
+
+
 def my_work(who):
     g = my_group(who)
     bills = [{**b, "approved": None} for b in (g["bills"] if g else [])] + [{**v["row"], "approved": v["at"][:16].replace("T", " ")} for v in APPROVED.values() if v["by"] == who["email"]]
     for b in bills: b["emails"] = len(BILL_TICKETS[b["id"]])
     left = [b for b in bills if not b["approved"]]
-    return {"name": who["name"], "title": who["title"], "emails": len(MY_TICKETS[who["email"]]), "total": len(bills), "count": len(left), "done": len(bills) - len(left), "past_due": sum(1 for b in left if b["past_due"]),
+    team_ages = [r["age"] for r in A.pending_rows(P)]
+    return {"calendar": payment_calendar(), "median_wait": st.median([b["age"] for b in left]) if left else 0, "team_median_wait": st.median(team_ages) if team_ages else 0,
+            "name": who["name"], "title": who["title"], "emails": len(MY_TICKETS[who["email"]]), "total": len(bills), "count": len(left), "done": len(bills) - len(left), "past_due": sum(1 for b in left if b["past_due"]),
             "amount": round(sum(b["amount"] for b in left)), "oldest": max([b["age"] for b in left] or [0]), "bills": bills}
 
 
@@ -985,7 +1017,7 @@ def connections():
 # ----------------------------------------------------------------------------- answer verified status emails automatically (Finance switches this on)
 # Only when every fact in the reply is in the records and nothing about the email needs judgement. Everything else waits for a person.
 SETTINGS_FILE = os.path.join(A.STATE_DIR, "settings.json")
-AUTO_RULES = {"status_paid", "status_released", "status_scheduled", "status_approved_no_run", "status_multi"}
+AUTO_RULES = set(RULES["answer_automatically"])
 
 
 def settings():
