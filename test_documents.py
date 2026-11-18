@@ -46,4 +46,10 @@ check("an email asking what paperwork is needed shows the vendor's checklist nex
 o = S.BY[r["items"][0]["id"]]
 check("its reply is the list of what is still missing, not 'we could not find that invoice'", o["_rule"] == "documents" and o["output_type"] == "draft_reply" and "Form 590" in o["text"] and "could not find" not in o["text"])
 check("an ordinary status email does not", S.detail(P.tickets[-1]["id"])["docs"] is None)
+check("without a contract system the contract check says it is not connected", S.doc_status(vid)["checks"][0]["state"] == "unknown")
+os.environ["SYNC_KEY"] = "k"; S.SYNC_KEY = "k"
+code, _ = S.sync_push({"contracts": [{"vendor": vid, "status": "Pending signature", "source": "Ironclad"}]}, "k")
+st = S.doc_status(vid)
+check("a contract pushed from another system shows in the checklist, and an unsigned one blocks Ready to pay", code == 200 and st["checks"][0]["state"] == "missing" and "Ironclad" in st["checks"][0]["source"] and not st["complete"])
+check("vendors never see Orchestra's internal checks", "checks" not in S.vendor_docs({"token": tok}, None))
 print("\nALL PASS" if ok else "\nSOME FAILED"); raise SystemExit(0 if ok else 1)
