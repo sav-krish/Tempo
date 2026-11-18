@@ -122,6 +122,11 @@ check("the sign-in page shows the password", J(Who().req("/api/me")[1])["hint"] 
 acts = J(f.req("/api/activity")[1])["items"]
 check("the activity log records sign-ins and wrong passwords, for Finance to review", any(x["action"] == "Signed in" for x in acts) and any(x["action"] == "Wrong password" for x in acts))
 check("staff outside Finance and vendors cannot read it", e.req("/api/activity")[0] == 403 and v.req("/api/activity")[0] in (401, 403))
+x = Who(); r = x.req("/api/login", {"email": "Tempo", "password": "Test", "as": "staff"}); me = J(x.req("/api/me")[1])
+check("demo login Tempo / Test on the staff side opens Finance", r[0] == 200 and me["role"] == "ap" and me["name"] == "Ulla Abernathy")
+x = Who(); r = x.req("/api/login", {"email": "tempo", "password": "test", "as": "vendor"}); me = J(x.req("/api/me")[1])
+check("the same login on the vendor side opens a vendor's page", r[0] == 200 and me["role"] == "vendor" and me["name"] == "Amberline Transcription")
+check("the demo username with a wrong password is refused", Who().req("/api/login", {"email": "Tempo", "password": "nope", "as": "staff"})[0] == 401)
 for _ in range(9): r = Who().login(ap, "wrong")
 check("repeated wrong passwords are slowed down", r[0] == 429)
 print("\nALL PASS" if ok else "\nSOME FAILED"); raise SystemExit(0 if ok else 1)
