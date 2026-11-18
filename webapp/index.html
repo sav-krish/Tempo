@@ -188,7 +188,7 @@ async conn(d){d=d||await get('/api/connections');if(CUR!=='conn')return;const an
     if(!r.ok){btn.disabled=false;return msg.replaceChildren(el('div',{class:'note warn pop'},r.message))}stale('/api/connections');redraw(r)};
    panel.replaceChildren(el('div',{class:'two',style:'margin-top:16px;border-top:1px solid var(--line);padding-top:16px;gap:28px'},
     el('div',{},el('h3',{style:'font-size:15px'},'How to connect '+x.name),el('ol',{style:'padding-left:20px;margin:0;font-size:14.5px;line-height:1.55'},...x.steps.map(t=>el('li',{style:'margin:0 0 8px'},t))),
-     x.key==='push'?el('div',{},el('b',{style:'font-size:13px'},'Push to'),addr(d.urls.push)):null,x.key==='slack'?el('div',{},el('b',{style:'font-size:13px'},'Request URL for /tempo'),addr(d.urls.slack)):null),
+     x.key==='push'?el('div',{},el('b',{style:'font-size:13px'},'Push to'),addr(d.urls.push)):null,x.key==='slack'?el('div',{},el('b',{style:'font-size:13px'},'Request URL for /tempo'),addr(d.urls.slack)):null,x.key==='sms'?el('div',{},el('b',{style:'font-size:13px'},'Webhook for incoming texts'),addr(d.urls.sms)):null),
     el('div',{},el('div',{style:'display:grid;gap:14px'},...fields),
      el('div',{class:'row',style:'margin-top:16px'},el('button',{class:'btn sm',onclick:save},'Save and connect'),x.key==='push'?el('button',{class:'btn sm sec',onclick:()=>{const a=new Uint8Array(20);crypto.getRandomValues(a);ins.SYNC_KEY.type='text';ins.SYNC_KEY.value=[...a].map(b=>b.toString(16).padStart(2,'0')).join('')}},'Make a key'):null,
       x.saved_here?el('button',{class:'btn sm bad',onclick:async()=>{if(!confirm('Disconnect '+x.name+'?'))return;redraw(await api('/api/connections/save',{key:x.key,disconnect:true}))}},'Disconnect'):null),

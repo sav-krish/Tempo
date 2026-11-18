@@ -1305,7 +1305,9 @@ def sms_view(vid):
 def vendor_sms(body, who):
     vid = vendor_id(body, who)
     if not vid: return {"ok": False, "message": "Please sign in again."}
-    act = body.get("action"); p = SMS.setdefault(str(vid), {}); out = {}
+    act = body.get("action")
+    if not act: return {"ok": True, **sms_view(vid)}
+    p = SMS.setdefault(str(vid), {}); out = {}
     if act == "start":
         ph = CX.e164(body.get("phone"))
         if not ph: return {"ok": False, "message": "Enter a mobile number. Outside the US, start with + and the country code.", **sms_view(vid)}
@@ -1342,7 +1344,7 @@ def sms_reply(phone, text):
     else:
         mine = [b for b in lookup(text)["bills"] if str(b["vendor_id"]) == vid] if not HUMAN.search(text) else []
         if mine:
-            b = mine[0]; reply = f"Orchestra AP: {b['invoice']}: {b['line'] or 'a person is checking this one and will follow up by email.'}"
+            b = mine[0]; reply = "Orchestra AP: " + (b["line"] or f"{b['invoice']}: a person is checking this one and will follow up by email.")
         else:
             v = P.vendor_by_id[vid]
             r = intake({"sender": v["remittanceEmail"], "name": v["companyName"], "subject": "Text message from " + phone, "body": text})

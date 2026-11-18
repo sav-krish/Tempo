@@ -18,7 +18,7 @@ async function home(){const r=await api('/api/vendor/invoices',{token:TOKEN,as:A
  if(!H)H=harmony({api:'/api/vendor/help',extra:()=>({token:TOKEN,as:AS}),hello:'Hi, I’m Harmony. Ask me anything about your invoices, or type an invoice number and I will look it up.',chips:['When will I be paid?','What do the stages mean?','How do I get email updates?'],tour:()=>tour('vendor',r.vendor,'tour:v:'+r.vendor,true)});
  if(!toured&&!AS){toured=true;setTimeout(()=>tour('vendor',r.vendor,'tour:v:'+r.vendor),sp?SPLASH_MS+200:300)}
  $('#who').textContent=r.vendor+(AS?' (staff preview)':'');$('#out').hidden=false;$('#out').onclick=()=>ME.auth?(location.href=AS?'/team':'/api/logout'):signin();if(AS)$('#out').textContent='Back to Tempo';
- const NAME={received:'Waiting for approval',approved:'Approved',scheduled:'Scheduled',sent:'Payment sent',paid:'Paid',review:'Being reviewed'},TONE={paid:'ok',sent:'ok',scheduled:'ok',approved:'ok',received:'warn',review:'bad'},DOT={ok:'var(--ok)',warn:'#c98a00',bad:'var(--bad)'};
+ window.FIRSTINV=(r.invoices[0]||{}).invoice;const NAME={received:'Waiting for approval',approved:'Approved',scheduled:'Scheduled',sent:'Payment sent',paid:'Paid',review:'Being reviewed'},TONE={paid:'ok',sent:'ok',scheduled:'ok',approved:'ok',received:'warn',review:'bad'},DOT={ok:'var(--ok)',warn:'#c98a00',bad:'var(--bad)'};
  let f='open',q='';const list=el('div'),inP=i=>i.status!=='paid',n=k=>k==='all'?r.total:k==='open'?r.total-r.counts.paid:r.counts[k];
  const F=[['open','In progress'],...Object.keys(NAME).filter(k=>r.counts[k]).map(k=>[k,NAME[k]]),['all','All']];
  const seg=el('div',{class:'seg',role:'group'},...F.map(([k,l])=>el('button',{'data-k':k,'aria-pressed':k===f,onclick:()=>pick(k)},`${l} ${n(k)}`)));
@@ -56,7 +56,7 @@ async function home(){const r=await api('/api/vendor/invoices',{token:TOKEN,as:A
   el('div',{class:'grid',style:'grid-template-columns:repeat(auto-fit,minmax(118px,1fr))'},...Object.keys(NAME).filter(k=>r.counts[k]||k!=='review').map(tile)),
   r.messages.length?el('section',{},el('h2',{style:'margin-top:34px'},`Messages from Orchestra (${r.messages.length})`),el('div',{class:'card list'},...r.messages.map(m=>{const b=el('div',{style:'display:none;padding:0 0 16px'},el('div',{class:'draft',style:'font-size:14px'},m.text));return el('div',{},el('div',{class:'item',tabindex:0,role:'button',onclick:()=>{b.style.display=b.style.display==='none'?'':'none'}},el('div',{class:'t'},el('b',{},m.subject),el('span',{class:'muted'},'Sent '+m.at)),el('span',{class:'chev'},'›')),b)}))):null,
   el('div',{class:'row sp',style:'margin:26px 0 14px'},seg,search),list,
-  docsSection(),
+  docsSection(),smsSection(),
   el('section',{class:'cta',style:'text-align:left;margin-top:40px;padding:32px'},el('h2',{},'Email updates'),el('p',{style:'margin:0 0 16px;max-width:none'},'Pick the stages you want to hear about. You get one short email when an invoice reaches one.'),el('div',{class:'card',style:'margin:0'},...sw,saved),el('p',{style:'margin:14px 0 0;font-size:14px;max-width:none'},'Dates come from our payment records. If there is no date yet, we say so.')));draw()}
 // ---- Documents Orchestra needs on file to pay you
 const COUNTRIES=[['US','United States'],['CA','Canada'],['GB','United Kingdom'],['IE','Ireland'],['DE','Germany'],['FR','France'],['NL','Netherlands'],['ES','Spain'],['IT','Italy'],['MX','Mexico'],['OT','Somewhere else']];
@@ -85,5 +85,24 @@ function docsSection(){const box=el('section',{style:'margin-top:40px'});const q
    el('p',{class:'sub',style:'margin:8px 0 14px'},!d.items.length?'Nothing is needed for how you are set up.':left?`${left} of ${d.items.length} still needed. Upload them here and we can pay you without asking again.`:checking?'Everything is in. We are checking it now.':'Everything is on file. Thank you.'),
    d.items.length?el('div',{class:'card list'},...d.items.map(row)):null,el('p',{class:'muted',style:'font-size:13px'},'PDF, image, CSV, Excel or Word, up to 50 MB. Only Accounts Payable can open your files.'))}
  load();return box}
+// ---- Text updates: a confirmed mobile number gets the same fact-checked updates by text, and can text an invoice number
+function smsSection(){const box=el('section',{style:'margin-top:40px'});const call=b=>api('/api/vendor/sms',{token:TOKEN,as:AS,...b});
+ const draw=(d,note)=>{const msg=el('div',{},note?el('div',{class:'note '+(d.ok===false?'warn':'ok')+' pop'},note):null);
+  const head=el('div',{},el('h2',{style:'margin:0 0 6px'},'Text updates'),el('p',{class:'sub',style:'margin:0 0 14px'},'Get updates on your phone, and text an invoice number any time to see where it stands.'));
+  if(!d.verified&&!d.pending){const ph=el('input',{id:'sp',type:'tel',autocomplete:'tel',placeholder:'(512) 555-0142'});
+   return box.replaceChildren(head,el('div',{class:'card'},el('label',{for:'sp',style:'margin-top:0'},'Mobile number'),el('div',{class:'row',style:'flex-wrap:nowrap'},ph,el('button',{class:'btn',onclick:async()=>{const r=await call({action:'start',phone:ph.value});draw(r,r.ok?(r.demo_code?'Texting is not connected yet, so here is your code: '+r.demo_code:'We texted you a 6-digit code.'):r.message)}},'Text me a code')),
+    el('p',{class:'muted',style:'margin:10px 0 0;font-size:13px'},'US numbers any way you like. Elsewhere, start with + and the country code. Message and data rates may apply. Reply STOP to stop at any time.'),msg))}
+  if(d.pending){const c=el('input',{id:'sc',inputmode:'numeric',autocomplete:'one-time-code',placeholder:'6-digit code',style:'max-width:200px'});
+   return box.replaceChildren(head,el('div',{class:'card'},el('label',{for:'sc',style:'margin-top:0'},'Code sent to '+d.phone),el('div',{class:'row',style:'flex-wrap:nowrap'},c,el('button',{class:'btn',onclick:async()=>{const r=await call({action:'verify',code:c.value});draw(r,r.ok?'Texts are on.':r.message)}},'Confirm'),el('button',{class:'btn sec',onclick:async()=>draw(await call({action:'remove'}))},'Use another number')),msg))}
+  const ev=new Set(d.events),sw=Object.entries(d.all_events).map(([k,l])=>{const i=el('input',{type:'checkbox',id:'t'+k});i.checked=ev.has(k);i.onchange=async()=>{i.checked?ev.add(k):ev.delete(k);const r=await call({action:'events',events:[...ev]});draw(r,'Saved.')};return el('label',{class:'sw',for:'t'+k,style:'margin:0;font-weight:500'},i,l)});
+  const inp=el('input',{placeholder:'Text Tempo, e.g. '+(window.FIRSTINV||'an invoice number'),'aria-label':'Text Tempo'});const send=async()=>{if(!inp.value.trim())return;const r=await call({action:'simulate',text:inp.value});draw(r)};inp.addEventListener('keydown',e=>e.key==='Enter'&&send());
+  const phone=el('div',{class:'phone'},el('div',{class:'phone-top'},'Orchestra AP'),el('div',{class:'phone-body'},...(d.texts.length?d.texts.map(t=>el('div',{class:'bub '+(t.dir==='in'?'mine':'them')},t.body,el('span',{},t.at.slice(5,16)))):[el('p',{class:'muted',style:'text-align:center;font-size:13px'},'No texts yet.')])),
+   el('div',{class:'phone-in'},inp,el('button',{class:'btn sm',onclick:send},'Send')));
+  box.replaceChildren(head,el('div',{class:'two'},el('div',{class:'card',style:'margin:0'},el('div',{class:'row sp'},el('b',{},d.phone),d.stopped?el('span',{class:'tag warn'},'Stopped by STOP'):el('span',{class:'tag ok'},'Texts on')),
+    el('p',{class:'muted',style:'margin:8px 0 6px;font-size:14px'},'Text me when:'),...sw,
+    el('p',{class:'muted',style:'margin:14px 0 0;font-size:13px'},(d.connected?'':'Texting is not connected yet, so texts appear here instead of on your phone. ')+'Text an invoice number for its status, PERSON to reach our team, or STOP to stop.'),
+    el('button',{class:'btn sm sec',style:'margin-top:12px',onclick:async()=>{if(confirm('Stop texts and remove this number?'))draw(await call({action:'remove'}))}},'Remove number'),msg),phone));
+  const pb=phone.querySelector('.phone-body');pb.scrollTop=pb.scrollHeight};
+ call({}).then(d=>d.ok!==false&&draw(d));return box}
 const sp=splash();let H=null,toured=false;(async()=>{ME=await api('/api/me');if(ME.auth)home();else signin()})();
 </script></body></html>
