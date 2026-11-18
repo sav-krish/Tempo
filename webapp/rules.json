@@ -1,0 +1,22 @@
+{
+ "_about": "Orchestra's AP rules for Tempo, in one file so they can move to any platform or tool. Edit, then restart the server.",
+ "answer_automatically": ["status_paid", "status_released", "status_scheduled", "status_approved_no_run", "status_multi"],
+ "needs_senior": ["fraud", "holding_threat", "holding_exec_cc", "paid_not_received", "records_conflict", "returned", "early_or_fee", "unauthorized"],
+ "senior_titles": "chief|director|controller|manager|head|lead|senior|vp|vice president",
+ "payment_cutoff": {"business_days_before_run": 1, "time": "14:00", "timezone": "America/Chicago", "timezone_label": "Central"},
+ "bank_holidays": [
+  {"date": "2026-11-26", "name": "Thanksgiving"},
+  {"date": "2026-12-25", "name": "Christmas Day"},
+  {"date": "2027-01-01", "name": "New Year's Day"},
+  {"date": "2027-01-18", "name": "Martin Luther King Jr. Day"},
+  {"date": "2027-02-15", "name": "Presidents' Day"},
+  {"date": "2027-05-31", "name": "Memorial Day"},
+  {"date": "2027-06-18", "name": "Juneteenth (observed)"},
+  {"date": "2027-07-05", "name": "Independence Day (observed)"},
+  {"date": "2027-09-06", "name": "Labor Day"},
+  {"date": "2027-10-11", "name": "Columbus Day"},
+  {"date": "2027-11-11", "name": "Veterans Day"},
+  {"date": "2027-11-25", "name": "Thanksgiving"},
+  {"date": "2027-12-24", "name": "Christmas Day (observed)"}
+ ]
+}
