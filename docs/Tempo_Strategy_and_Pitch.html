@@ -87,7 +87,7 @@ table{width:100%;border-collapse:collapse;margin:6px 0 12px;font-size:9.3pt}th{t
 <div class="slide"><b class="n">6:15</b> <b>8. Vendors stop asking</b><span class="who">B</span><br>The vendor page (balance, status, record date, Ask about this invoice) and a phone texting “INV-…” and getting the answer. Say: “Exactly what Ray said is OK to show, and nothing more.”</div>
 <div class="slide"><b class="n">7:00</b> <b>9. Safety and the human</b><span class="who">C</span><br>Code decides, AI writes, the checker blocks invented facts, and fraud goes to a person. Our recommendation table: automatic only for verified status. “Was this helpful?” turns accuracy into a measured number.</div>
 <div class="slide"><b class="n">7:45</b> <b>10. Impact</b><span class="who">D</span><br>3,150 emails a month, 788 hours today, 595 hours back, 3.7 people. Range: 400 to 790 hours. Plus fewer late fees from cut-off reminders.</div>
-<div class="slide"><b class="n">8:30</b> <b>11. Roll-out</b><span class="who">D</span><br>Weeks 1–2 shadow (Tempo drafts, people send). Weeks 3–6 assisted (one-click send, routing, vendor page). Week 7 on: automatic for verified status, widened category by category as the feedback shows it’s earned. The ask: Zendesk and NetSuite sandbox access, the payment-run field names, and the tag list.</div>
+<div class="slide"><b class="n">8:30</b> <b>11. Next steps: going live</b><span class="who">D</span><br>Zendesk retires API tokens on April 30, 2027; NetSuite blocks new token-based integrations from 2027.1. Tempo is already on OAuth for both: Sign in with Zendesk, and NetSuite machine-to-machine with self-renewing tokens. Then: sandbox connections (weeks 1–2), shadow mode (3–4), assisted (5–8), automatic for verified status after that. The ask: sandbox access, the payment-run field names, and the tag list.</div>
 <div class="slide"><b class="n">9:15</b> <b>12. Close</b><span class="who">D</span><br>“Fast, accurate, helpful, and always a person on the other end. That’s Ray’s definition of a good reply, and it’s how Tempo works.” End on the Tempo wordmark with Mozart.</div>
 
 <h2>6. The 60-second video</h2>
@@ -113,14 +113,33 @@ table{width:100%;border-collapse:collapse;margin:6px 0 12px;font-size:9.3pt}th{t
 <table><tr><th style="width:34%">Question</th><th>Answer</th></tr>
 <tr><td>Does anything go out without a person?</td><td>Only verified status answers, only if Finance switches it on. They say they’re automatic and offer a person. Everything else waits.</td></tr>
 <tr><td>What if the AI is wrong?</td><td>The AI doesn’t decide; the records do. If its wording changes one fact, it’s thrown away and the record-built wording is used.</td></tr>
-<tr><td>Is it really connected?</td><td>Built to Zendesk’s and NetSuite’s real APIs, tested against stand-ins. Going live is three settings each, with step-by-step guides on the Connections tab.</td></tr>
+<tr><td>Is it really connected?</td><td>Built to Zendesk’s and NetSuite’s real APIs, tested against stand-ins. Going live is a sign-in: Sign in with Zendesk, and a NetSuite certificate, with step-by-step guides on the Connections tab.</td></tr>
+<tr><td>Zendesk is dropping API tokens. Doesn’t that break this?</td><td>No. Tempo already uses OAuth for Zendesk and OAuth 2.0 for NetSuite, the methods both vendors are moving everyone to. Tokens renew themselves.</td></tr>
+<tr><td>Why not just buy Celigo’s Zendesk–NetSuite connector?</td><td>It copies records between the two; it doesn’t read an email, check a fact, decide who handles it, or answer the vendor. Tempo works with it: Celigo can be the pipe into Tempo.</td></tr>
 <tr><td>Why not Zendesk macros or a form?</td><td>A macro can’t read NetSuite or spot fraud, and Ray told us nobody uses the form. Tempo meets people in email, Slack and text.</td></tr>
 <tr><td>How does it handle large files?</td><td>Streamed in 1 MB chunks, both in (vendor uploads up to 50 MB) and out (Zendesk upload API). Never held in memory.</td></tr>
 <tr><td>Is it locked to one AI vendor?</td><td>No. Gemini by default, any OpenAI-compatible model with three settings, and the rules are plain files.</td></tr>
 <tr><td>What would you build next?</td><td>A weekly audit with a stronger model over edits and “not helpful” notes; more record updates from Slack channels; AR-side status replies.</td></tr>
 <tr><td>Incentives?</td><td>Tie them to time to close, which Tempo already shows each approver, not ticket counts.</td></tr></table>
 
-<h2>9. Before Thursday</h2>
+<h2 class="pb">9. Next steps: going live on Orchestra’s systems</h2>
+<p>Both systems of record are changing how outside apps sign in, and Tempo is already built for the new way. This is the slide that answers “so what happens Monday?”</p>
+<table><tr><th style="width:22%">What is changing</th><th style="width:30%">The date</th><th>What Tempo already does</th></tr>
+<tr><td>Zendesk is retiring API tokens in favour of OAuth</td><td>Unused tokens are removed after 30 days (from July 28, 2026); all API tokens stop working April 30, 2027</td><td>Sign in with Zendesk (OAuth authorization code), with refresh tokens renewed automatically. An API token still works as a stopgap, with a warning on the Connections tab.</td></tr>
+<tr><td>NetSuite is moving integrations to OAuth 2.0</td><td>From release 2027.1, new integrations cannot use token-based auth (TBA)</td><td>OAuth 2.0 machine to machine: Tempo signs a JWT (PS256) with Orchestra’s certificate and renews its 60-minute access token by itself. No extra software on the server; signature verified against openssl in our tests.</td></tr>
+<tr><td>Off-the-shelf sync apps (Celigo, Folio3, Faye) copy records between Zendesk and NetSuite</td><td>Available today; Orchestra is already building on Celigo</td><td>Tempo does not replace the pipe; it is the layer that decides and answers. Celigo can push straight into Tempo’s endpoint in the case-data format, or Tempo can read both APIs directly.</td></tr></table>
+<h3>The plan, week by week</h3>
+<table><tr><th style="width:15%">When</th><th style="width:30%">Step</th><th>Who and what</th></tr>
+<tr><td>Week 1</td><td>Connect Zendesk (sandbox)</td><td>A Zendesk admin creates a confidential OAuth client named Tempo, pastes the redirect URL from the Connections tab, and presses Sign in with Zendesk. Scope it to the AP group. Retire any old API tokens.</td></tr>
+<tr><td>Week 1–2</td><td>Connect NetSuite (sandbox)</td><td>A NetSuite admin creates an integration with Client Credentials (M2M), uploads Tempo’s certificate, and gives it a least-privilege role (read vendors, bills, payments, runs; edit bills for approvals). Confirm the payment-release and payment-run field names.</td></tr>
+<tr><td>Week 2–3</td><td>Choose the pipe</td><td>Direct APIs (works now) or Celigo pushing into Tempo. Add contract and CRM records the same way. Map Ray’s Zendesk tag list to Tempo’s categories.</td></tr>
+<tr><td>Weeks 3–4</td><td>Shadow mode on live mail</td><td>Tempo drafts every reply, people send as today, and we measure agreement, edits and time saved.</td></tr>
+<tr><td>Weeks 5–8</td><td>Assisted</td><td>One-click Approve and send, routing, the vendor page, text updates, and payment cut-off reminders for approvers.</td></tr>
+<tr><td>Week 9 on</td><td>Automatic, category by category</td><td>Start with verified status answers. Widen only where the helpful rate and edit rate earn it.</td></tr>
+<tr><td>Before real data</td><td>Harden</td><td>Move secrets into Render’s environment or a vault, turn off the shared demo password (SSO or one-time email links for vendors), add a database or persistent disk for threads, documents and texts, and keep the activity log.</td></tr></table>
+<div class="say">“Zendesk switches off API tokens next April and NetSuite stops new token-based integrations in 2027.1. Most integrations will have to be rebuilt. Tempo is already on OAuth for both, so connecting it is a sign-in, not a project.”</div>
+
+<h2>10. Before Thursday</h2>
 <ul><li>Everyone signs in with their email on file and the password <b>Tempo</b>.</li>
 <li>Thursday’s tickets: New ticket, Upload a ticket file. Check the inbox counts, then rehearse the demo on two of them.</li>
 <li>Put Orchestra’s Mozart artwork at <code>webapp/brand/mozart.png</code> so the button uses the real picture.</li>
