@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Tests the live sync against stand-ins for Zendesk and NetSuite (no real accounts needed). Run: python3 test_connectors.py"""
-import os, json, tempfile, threading, importlib.util, urllib.request, urllib.error, base64
+import os, json, tempfile, threading, importlib.util, urllib.request, urllib.error, urllib.parse, base64, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 SEEN, FAIL = [], {"on": False}
@@ -114,6 +114,38 @@ big = b"%PDF" + b"x" * 3_000_000
 msg = S.ZD.reply(990001, "Here is your remittance advice.", [("Remittance_INV-70001.pdf", big)])
 put = [x for x in SEEN if x[0] == "PUT"][-1]
 check("files go to Zendesk through its upload API and are attached to the reply", UPL and len(UPL[-1][1]) == len(big) and "Remittance_INV-70001.pdf" in UPL[-1][0] and put[3]["ticket"]["comment"]["uploads"] == ["tok123"] and "1 file attached" in msg)
+TOK = []
+_prev = Fake.do_POST
+def _post2(self):
+    if self.path == "/services/rest/auth/oauth2/v1/token":
+        n = int(self.headers.get("Content-Length", 0)); TOK.append(dict(urllib.parse.parse_qsl(self.rfile.read(n).decode()))); return self._out(200, {"access_token": f"m2m-{len(TOK)}", "expires_in": 3600})
+    if self.path == "/oauth/tokens":
+        n = int(self.headers.get("Content-Length", 0)); TOK.append(json.loads(self.rfile.read(n))); return self._out(200, {"access_token": "zd-fresh", "refresh_token": "zd-r2", "expires_in": 7200})
+    return _prev(self)
+Fake.do_POST = _post2
+import subprocess, shutil
+kd = tempfile.mkdtemp(); key = os.path.join(kd, "k.pem"); pub = os.path.join(kd, "p.pem")
+subprocess.run(["openssl", "genpkey", "-algorithm", "RSA", "-pkeyopt", "rsa_keygen_bits:2048", "-out", key], capture_output=True)
+subprocess.run(["openssl", "rsa", "-in", key, "-pubout", "-out", pub], capture_output=True)
+m2m = S.CX.NetSuite({"NETSUITE_ACCOUNT": "1234567", "NETSUITE_BASE_URL": base, "NETSUITE_CLIENT_ID": "cid-1", "NETSUITE_CERT_ID": "kid-1", "NETSUITE_PRIVATE_KEY": open(key).read().replace("\n", "\\n")})
+m2m.suiteql("SELECT id FROM vendor"); last = [x for x in SEEN if x[0] == "POST" and "suiteql" in x[1]][-1]
+a_ = TOK[-1]["client_assertion"]; h_, p_, sg = a_.split(".")
+dec = lambda x: base64.urlsafe_b64decode(x + "=" * (-len(x) % 4))
+check("NetSuite OAuth 2.0: Tempo signs in with its certificate and uses the access token it gets back", m2m.auth == "OAuth 2.0" and TOK[-1]["grant_type"] == "client_credentials" and last[2] == "Bearer m2m-1")
+hd, pl = json.loads(dec(h_)), json.loads(dec(p_))
+check("the sign-in is a PS256 JWT for the right client, certificate and token address", hd["alg"] == "PS256" and hd["kid"] == "kid-1" and pl["iss"] == "cid-1" and pl["aud"].endswith("/services/rest/auth/oauth2/v1/token") and pl["exp"] - pl["iat"] == 3600)
+if shutil.which("openssl"):
+    open(os.path.join(kd, "m"), "w").write(h_ + "." + p_); open(os.path.join(kd, "s"), "wb").write(dec(sg))
+    v = subprocess.run(["openssl", "dgst", "-sha256", "-sigopt", "rsa_padding_mode:pss", "-sigopt", "rsa_pss_saltlen:32", "-verify", pub, "-signature", os.path.join(kd, "s"), os.path.join(kd, "m")], capture_output=True, text=True)
+    check("openssl confirms the signature is valid", "Verified OK" in v.stdout)
+n_tok = len(TOK); m2m.suiteql("SELECT 1 FROM vendor")
+check("the access token is reused until it is close to expiring", len(TOK) == n_tok)
+m2m.exp = time.time() + 60; m2m.suiteql("SELECT 1 FROM vendor")
+check("and renewed by itself before its 60 minutes run out", len(TOK) == n_tok + 1 and [x for x in SEEN if "suiteql" in x[1]][-1][2] == "Bearer m2m-2")
+zo = S.CX.Zendesk({"ZENDESK_BASE_URL": base, "ZENDESK_REFRESH_TOKEN": "zd-r1", "ZENDESK_CLIENT_ID": "zc", "ZENDESK_CLIENT_SECRET": "zs"})
+zo.test(); me = [x for x in SEEN if x[1] == "/api/v2/users/me.json"][-1]
+check("Zendesk OAuth: a refresh token gets a fresh access token, which is used as a Bearer token", zo.auth == "OAuth" and me[2] == "Bearer zd-fresh" and TOK[-1]["grant_type"] == "refresh_token" and zo.refresh == "zd-r2")
+check("API-token and token-based-auth connections carry the retirement notice", "April 30, 2027" in S.CX.Zendesk({"ZENDESK_SUBDOMAIN": "x", "ZENDESK_EMAIL": "a", "ZENDESK_API_TOKEN": "t"}).notice and "2027.1" in S.CX.NetSuite({"NETSUITE_ACCOUNT": "1", "NETSUITE_CONSUMER_KEY": "a", "NETSUITE_CONSUMER_SECRET": "b", "NETSUITE_TOKEN_ID": "c", "NETSUITE_TOKEN_SECRET": "d"}).notice)
 tba = S.CX.NetSuite({"NETSUITE_ACCOUNT": "1234567_SB1", "NETSUITE_CONSUMER_KEY": "ck", "NETSUITE_CONSUMER_SECRET": "cs", "NETSUITE_TOKEN_ID": "ti", "NETSUITE_TOKEN_SECRET": "ts"})
 h = tba._auth("POST", tba.base + "/services/rest/query/v1/suiteql?limit=1000&offset=0")["Authorization"]
 check("token-based auth signs with HMAC-SHA256 for the right account", tba.on and tba.base == "https://1234567-sb1.suitetalk.api.netsuite.com" and 'realm="1234567_SB1"' in h and "HMAC-SHA256" in h and "oauth_signature=" in h)
