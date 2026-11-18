@@ -273,12 +273,12 @@
  {
   "id": "connections",
   "q": "Where does Tempo get its data?",
-  "keys": "zendesk netsuite sync data connect live update middleware celigo source",
+  "keys": "zendesk netsuite sync data connect live update middleware celigo source slack email gemini setup how to connect api key token",
   "steps": [
-   "Open Connections. It shows whether Zendesk and NetSuite are connected and when they last synced.",
-   "New emails come from Zendesk and invoice records from NetSuite, checked every few minutes. Sync now runs it straight away.",
-   "Replies go back through Zendesk on the same ticket, and approvals made in Tempo are written to NetSuite.",
-   "Without those connections Tempo runs on the sample data pack."
+   "Open Connections. Each card shows whether that system is connected and when it last synced.",
+   "Press How to connect on a card for the exact steps in that system, then enter the values on the right and press Save and connect.",
+   "Press Test to check it. Zendesk and NetSuite are then checked every few minutes; Sync now runs it straight away.",
+   "Saved values reset on Render's free plan when the server restarts. To keep them, add the same names in Render, Environment."
   ]
  }
 ]
