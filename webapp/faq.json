@@ -280,5 +280,45 @@
    "Press Test to check it. Zendesk and NetSuite are then checked every few minutes; Sync now runs it straight away.",
    "Saved values reset on Render's free plan when the server restarts. To keep them, add the same names in Render, Environment."
   ]
+ },
+ {
+  "id": "texts",
+  "q": "Can vendors get updates by text?",
+  "keys": "text sms phone mobile message twilio stop",
+  "steps": [
+   "Yes. A vendor adds their mobile number under Text updates on their page and confirms it with a 6-digit code.",
+   "They choose the stages they want: received, approved, scheduled, sent, paid, and when we reply to an email.",
+   "They can text an invoice number any time to get its status, or text PERSON to reach the team. Anything else they text becomes a ticket in the inbox.",
+   "STOP stops every text at once. To send real texts, connect Twilio under Connections."
+  ]
+ },
+ {
+  "id": "files",
+  "q": "A vendor asked for remittance advice or a statement. What do I do?",
+  "keys": "remittance advice proof of payment statement csv spreadsheet file pdf attach download",
+  "steps": [
+   "Open the email. If they asked for remittance advice or a list of open invoices, the reply shows the file that will go with it.",
+   "Press Approve and send. The PDF or CSV is built from the payment records and attached, through Zendesk or by email.",
+   "Vendors can also download both themselves from their Tempo page."
+  ]
+ },
+ {
+  "id": "cutoff",
+  "q": "When do I need to approve by to make the next payment run?",
+  "keys": "cutoff cut-off deadline payment run when approve by holiday thanksgiving bank closed",
+  "steps": [
+   "My approvals and Approvals show the next payment run and the time to approve by, in Central time.",
+   "Bank holidays in the next two weeks are shown too, because no payments go out on those days.",
+   "The daily reminder email carries the same deadline."
+  ]
+ },
+ {
+  "id": "activity",
+  "q": "Can I see who changed something?",
+  "keys": "activity log audit who changed security sign-in approved sent",
+  "steps": [
+   "Open Connections and scroll to Activity.",
+   "It lists sign-ins, wrong passwords, approvals, replies sent, and every change to connections, settings, documents and records, with who and when."
+  ]
  }
 ]

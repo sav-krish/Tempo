@@ -42,7 +42,7 @@ const TOURS={
  vendor:n=>[['track','Welcome'+(n?', '+n:'')+'!','This is where you check every invoice you have sent Orchestra.'],
   ['records','Every invoice, one page','Each invoice shows its stage, from Received to Paid, with the invoice date, the due date and the payment date once one exists.'],
   ['person','See why it says that','Open any invoice to see the reasons behind its status and the email we send at that stage. Every line comes from our payment records.'],
-  ['bell','Hear from us first','Turn on email updates for the stages you care about and you never need to ask. Messages we send you also appear here, under Messages.'],
+  ['bell','Hear from us first','Turn on email or text updates for the stages you care about. You can also text an invoice number to us any time and get its status back.'],
   ['mail','Ask Mozart','Mozart, the helper at the bottom right, answers questions and looks up your invoices. Ask it for “the tour” to see this again.']],
  employee:n=>[['mail','Welcome'+(n?', '+n:'')+'!','Here you approve the invoices that are waiting on you.'],
   ['person','Approve in one click','My approvals lists your invoices, most urgent first. Approve one, or tick several. The vendor and Accounts Payable see it as Approved straight away.'],

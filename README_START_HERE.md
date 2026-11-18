@@ -75,3 +75,15 @@ Full team guide: see the "NOVA x Orchestra: Team Guide" doc.
 - **Password:** every account on file (staff and vendors) signs in with `Tempo` (any capitals). It is checked by Tempo itself, so Supabase's 6-character minimum does not apply; Supabase passwords still work too. Change it with `SIGNIN_PASSWORD`, or set `SIGNIN_PASSWORD=off` before using real data. On Render, sign-in is always on.
 - **Thread alerts:** when someone replies in a thread you are in, a pop-up appears with a soft pluck, the tab title shows the unread count, and (if you allow it on the Threads page) a desktop alert appears when Tempo is in the background.
 - **Connections:** every card has How to connect (the clicks in Zendesk, NetSuite, Slack, your mail provider, Google AI Studio, or the middleware) and a form. Finance enters the values, presses Save and connect, then Test. Secrets are never shown again. Saved values live in `STATE_DIR/connections.json`; on the free Render plan that resets on restart, so for anything permanent add the same names under Environment in Render.
+
+## NEW (Nov 18, final): texts, files, cut-offs, Mozart
+- **Mozart** (was Harmony) is the helper: "Talk to Mozart" at the bottom right. To use Orchestra's own artwork, add it as `webapp/brand/mozart.png`; until then a drawn version is used. Sign-in now plays a short scene of Mozart bowing the violin.
+- **Text messages** (Twilio, under Connections): vendors add and confirm a mobile number, choose their updates, text an invoice number for its status, or text PERSON. STOP works. Incoming texts: point the Twilio number's webhook at `<site>/api/sms/inbound`. Without Twilio the texts show on the vendor's page.
+- **Vendor page:** balance still to be paid, amount and record-updated date per invoice, Ask about this invoice (or ask for a person), remittance advice PDF and open-invoices CSV downloads.
+- **Replies** end with a yes/no "Was this helpful?" link and the way to reach a person; automatic replies say so. A "no" note becomes a ticket for a person. Requested files (remittance advice, open invoices) are attached, through Zendesk's upload API or by email.
+- **Payment calendar:** next run, approve-by time in Central, bank holidays; time to approve for each approver next to the team. Rules live in `webapp/rules.json`.
+- **Threads** show who they are waiting on, and offer facts said in them (a PO number) as an update to the record, written to NetSuite when connected.
+- **Other systems:** contract records pushed through the middleware (`contracts`) show in the ready-to-pay checklist.
+- **AI model:** Gemini by default; set `AI_BASE_URL`, `AI_MODEL`, `AI_API_KEY` for any OpenAI-compatible model. Same fact checks either way.
+- **Activity log** (Connections): sign-ins, approvals, replies, and every change.
+- **Tests:** also `test_sms.py` and `test_replies.py`.
