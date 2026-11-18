@@ -16,6 +16,7 @@ class Fake(BaseHTTPRequestHandler):
     def do_GET(self):
         SEEN.append(("GET", self.path, self.headers.get("Authorization")))
         if FAIL["on"]: return self._out(500, {"error": "down"})
+        if self.path == "/api/v2/users/me.json": return self._out(200, {"user": {"email": "api@orchestra.example"}})
         if self.path.startswith("/api/v2/incremental/tickets/cursor.json"):
             return self._out(200, {"tickets": TICKETS, "users": [{"id": 555001, "name": "Billing", "email": V["remittanceEmail"], "role": "end-user"}], "end_of_stream": True})
         if self.path.startswith("/api/v2/tickets/") and self.path.endswith("/comments.json"):
@@ -105,5 +106,19 @@ check("the automatic reply is marked as sent by Tempo", any(x.get("ticket_id") =
 tba = S.CX.NetSuite({"NETSUITE_ACCOUNT": "1234567_SB1", "NETSUITE_CONSUMER_KEY": "ck", "NETSUITE_CONSUMER_SECRET": "cs", "NETSUITE_TOKEN_ID": "ti", "NETSUITE_TOKEN_SECRET": "ts"})
 h = tba._auth("POST", tba.base + "/services/rest/query/v1/suiteql?limit=1000&offset=0")["Authorization"]
 check("token-based auth signs with HMAC-SHA256 for the right account", tba.on and tba.base == "https://1234567-sb1.suitetalk.api.netsuite.com" and 'realm="1234567_SB1"' in h and "HMAC-SHA256" in h and "oauth_signature=" in h)
-check("the Connections page lists every system", [x["key"] for x in S.connections()["items"]] == ["zendesk", "netsuite", "push", "email", "gemini"] and S.connections()["source"] == "Live")
+check("the Connections page lists every system", [x["key"] for x in S.connections()["items"]] == ["zendesk", "netsuite", "push", "slack", "email", "gemini"] and S.connections()["source"] == "Live")
+c = S.connections(); z = next(x for x in c["items"] if x["key"] == "zendesk")
+check("every connection comes with step-by-step instructions and the fields it needs", all(x["steps"] and x["fields"] for x in c["items"]) and "Admin Center" in " ".join(z["steps"]))
+check("secret values are never sent to the browser", next(f for f in z["fields"] if f["name"] == "ZENDESK_API_TOKEN")["value"] == "" and "zt" not in json.dumps(c))
+check("only Finance can change a connection", not S.save_connection({"key": "slack", "values": {"SLACK_WEBHOOK_URL": "x"}}, {"role": "employee"})["ok"])
+r = S.save_connection({"key": "email", "values": {"SMTP_HOST": "smtp.example.com"}}, AP)
+check("saving with something required missing says exactly what", not r["ok"] and "Username" in r["message"] and "Send from" in r["message"])
+r = S.save_connection({"key": "slack", "values": {"SLACK_WEBHOOK_URL": base + "/slack-hook"}}, AP)
+check("Finance can connect Slack from Tempo, and it takes effect straight away", r["ok"] and S.SLACK_HOOK.endswith("/slack-hook") and next(x for x in r["items"] if x["key"] == "slack")["on"])
+check("the saved values survive a restart of the connections", json.load(open(S.CONN_FILE))["SLACK_WEBHOOK_URL"].endswith("/slack-hook"))
+r = S.save_connection({"key": "slack", "disconnect": True}, AP)
+check("disconnect removes what was saved in Tempo", r["ok"] and not S.SLACK_HOOK and "SLACK_WEBHOOK_URL" not in json.load(open(S.CONN_FILE)))
+check("Test reports a working Zendesk connection in plain words", S.test_connection({"key": "zendesk"}, AP)["ok"])
+FAIL["on"] = True; t = S.test_connection({"key": "netsuite"}, AP); FAIL["on"] = False
+check("and a refused one, without crashing", not t["ok"] and "Refused (500)" in t["message"])
 print("\nALL PASS" if ok else "\nSOME FAILED"); raise SystemExit(0 if ok else 1)
