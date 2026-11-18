@@ -30,6 +30,76 @@ def _iso(ts):
     return dt.datetime.fromtimestamp(ts, dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+# ----------------------------------------------------------------------------- signing without extra packages
+# NetSuite's OAuth 2.0 machine-to-machine sign-in needs a JWT signed with the certificate's private key (PS256: RSA-PSS with SHA-256).
+# Done here with Python's own big integers, so the server still needs nothing installed beyond Python.
+def _der(b, i):
+    """Read one DER item at i: returns (tag, value bytes, next index)."""
+    tag, ln = b[i], b[i + 1]; i += 2
+    if ln & 0x80:
+        n = ln & 0x7F; ln = int.from_bytes(b[i:i + n], "big"); i += n
+    return tag, b[i:i + ln], i + ln
+
+
+def rsa_key(pem):
+    """(n, d) from a PEM private key, PKCS#8 ("BEGIN PRIVATE KEY") or PKCS#1 ("BEGIN RSA PRIVATE KEY")."""
+    pem = pem.replace("\\n", "\n")
+    body = "".join(l for l in pem.strip().splitlines() if l and not l.startswith("-----"))
+    der = base64.b64decode(body)
+    tag, seq, _ = _der(der, 0); items, i = [], 0
+    while i < len(seq): t, v, i = _der(seq, i); items.append((t, v))
+    if items[1][0] == 0x30:                                   # PKCS#8: version, algorithm, OCTET STRING holding the PKCS#1 key
+        return rsa_key("-----BEGIN RSA PRIVATE KEY-----\n" + base64.b64encode(items[2][1]).decode() + "\n-----END RSA PRIVATE KEY-----")
+    ints = [int.from_bytes(v, "big") for t, v in items if t == 0x02]
+    return ints[1], ints[3]                                   # version, n, e, d, ...
+
+
+def _mgf1(seed, length):
+    out = b""
+    for c in range((length + 31) // 32): out += hashlib.sha256(seed + c.to_bytes(4, "big")).digest()
+    return out[:length]
+
+
+def ps256(message, n, d):
+    """RSASSA-PSS signature (RFC 8017), SHA-256, MGF1-SHA-256, 32-byte salt."""
+    mod_bits = n.bit_length(); em_bits = mod_bits - 1; em_len = (em_bits + 7) // 8
+    m_hash = hashlib.sha256(message).digest(); salt = secrets.token_bytes(32)
+    h = hashlib.sha256(b"\x00" * 8 + m_hash + salt).digest()
+    db = b"\x00" * (em_len - 32 - 32 - 2) + b"\x01" + salt
+    masked = bytearray(x ^ y for x, y in zip(db, _mgf1(h, em_len - 33)))
+    masked[0] &= 0xFF >> (8 * em_len - em_bits)
+    em = bytes(masked) + h + b"\xbc"
+    return pow(int.from_bytes(em, "big"), d, n).to_bytes((mod_bits + 7) // 8, "big")
+
+
+def jwt_ps256(header, payload, pem):
+    b64 = lambda x: base64.urlsafe_b64encode(x).rstrip(b"=").decode()
+    n, d = rsa_key(pem)
+    head = b64(json.dumps(header, separators=(",", ":")).encode()) + "." + b64(json.dumps(payload, separators=(",", ":")).encode())
+    return head + "." + b64(ps256(head.encode(), n, d))
+
+
+def _form(url, fields, headers=None, timeout=30):
+    req = urllib.request.Request(url, data=urllib.parse.urlencode(fields).encode(), method="POST",
+                                 headers={"Content-Type": "application/x-www-form-urlencoded", "Accept": "application/json", **(headers or {})})
+    with urllib.request.urlopen(req, timeout=timeout) as r: return json.loads(r.read() or b"{}")
+
+
+TOKEN_FILE = os.path.join(os.environ.get("STATE_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), ".state")), "oauth_tokens.json")
+
+
+def _tok_load():
+    try: return json.load(open(TOKEN_FILE))
+    except Exception: return {}
+
+
+def _tok_save(key, val):
+    t = _tok_load(); t[key] = val
+    try:
+        os.makedirs(os.path.dirname(TOKEN_FILE), exist_ok=True); json.dump(t, open(TOKEN_FILE, "w")); os.chmod(TOKEN_FILE, 0o600)
+    except Exception: pass
+
+
 # ----------------------------------------------------------------------------- Zendesk
 class Zendesk:
     name = "Zendesk"
@@ -38,9 +108,28 @@ class Zendesk:
         self.sub, self.email, self.token = env.get("ZENDESK_SUBDOMAIN", ""), env.get("ZENDESK_EMAIL", ""), env.get("ZENDESK_API_TOKEN", "")
         self.base = (env.get("ZENDESK_BASE_URL") or (f"https://{self.sub}.zendesk.com" if self.sub else "")).rstrip("/")
         self.group = env.get("ZENDESK_GROUP_ID", "")
-        self.on = bool(self.base and self.email and self.token)
+        # OAuth (Zendesk's way forward): an access token, and optionally a refresh token + client ID/secret so an expiring token renews itself.
+        self.oauth, self.refresh = env.get("ZENDESK_OAUTH_TOKEN", ""), env.get("ZENDESK_REFRESH_TOKEN", "")
+        self.cid, self.csecret = env.get("ZENDESK_CLIENT_ID", ""), env.get("ZENDESK_CLIENT_SECRET", "")
+        self.seed = (self.oauth or self.refresh)[-12:]; saved = _tok_load().get("zendesk") or {}
+        if self.seed and saved.get("seed") == self.seed: self.oauth, self.refresh, self.exp = saved["access"], saved.get("refresh") or self.refresh, saved.get("exp", 0)
+        else: self.exp = 0
+        self.on = bool(self.base and (self.oauth or self.refresh or (self.email and self.token)))
+        self.auth = "OAuth" if (self.oauth or self.refresh) else "API token" if self.on else ""
+        self.notice = "Zendesk is retiring API tokens: they stop working on April 30, 2027, and unused ones are removed after 30 days. Switch to OAuth below." if self.auth == "API token" else ""
+
+    def _renew(self):
+        """Swap the refresh token for a new access token (Zendesk rotates the refresh token too)."""
+        d = _http("POST", f"{self.base}/oauth/tokens", body={"grant_type": "refresh_token", "refresh_token": self.refresh, "client_id": self.cid, "client_secret": self.csecret})
+        seed = self.seed
+        self.oauth, self.refresh = d["access_token"], d.get("refresh_token") or self.refresh
+        self.exp = time.time() + int(d.get("expires_in") or 0) if d.get("expires_in") else 0
+        _tok_save("zendesk", {"seed": seed, "access": self.oauth, "refresh": self.refresh, "exp": self.exp})
 
     def _h(self):
+        if self.oauth or self.refresh:
+            if self.refresh and self.cid and (not self.oauth or (self.exp and self.exp - time.time() < 300)): self._renew()
+            return {"Authorization": "Bearer " + self.oauth}
         return {"Authorization": "Basic " + base64.b64encode(f"{self.email}/token:{self.token}".encode()).decode()}
 
     def fetch(self, since):
@@ -154,12 +243,30 @@ class NetSuite:
         self.base = (env.get("NETSUITE_BASE_URL") or (f"https://{host}.suitetalk.api.netsuite.com" if host else "")).rstrip("/")
         self.bearer = env.get("NETSUITE_TOKEN", "")
         self.tba = [env.get(k, "") for k in ("NETSUITE_CONSUMER_KEY", "NETSUITE_CONSUMER_SECRET", "NETSUITE_TOKEN_ID", "NETSUITE_TOKEN_SECRET")]
-        self.on = bool(self.base and (self.bearer or all(self.tba)))
+        # OAuth 2.0 machine-to-machine (Oracle's way forward): client ID + certificate ID + the certificate's private key.
+        # Access tokens last 60 minutes; a new one is fetched automatically a few minutes before the old one runs out.
+        self.cid, self.kid, self.key = env.get("NETSUITE_CLIENT_ID", ""), env.get("NETSUITE_CERT_ID", ""), env.get("NETSUITE_PRIVATE_KEY", "")
+        self.m2m = bool(self.cid and self.kid and self.key)
+        self.access, self.exp = "", 0
+        self.on = bool(self.base and (self.m2m or self.bearer or all(self.tba)))
+        self.auth = "OAuth 2.0" if self.m2m else "Access token" if self.bearer else "Token-based auth" if self.on else ""
+        self.notice = ("Token-based auth keeps working for now, but from NetSuite 2027.1 new integrations cannot use it. Move to OAuth 2.0 (machine to machine) below." if self.auth == "Token-based auth"
+                       else "A pasted access token expires after 60 minutes. Use OAuth 2.0 (machine to machine) below so Tempo renews it by itself." if self.auth == "Access token" else "")
         self.queries = dict(QUERIES)
         qf = env.get("NETSUITE_QUERIES_FILE")
         if qf and os.path.exists(qf): self.queries.update(json.load(open(qf)))
 
+    def _m2m_token(self):
+        if self.access and self.exp - time.time() > 300: return self.access
+        url = f"{self.base}/services/rest/auth/oauth2/v1/token"; now = int(time.time())
+        assertion = jwt_ps256({"alg": "PS256", "typ": "JWT", "kid": self.kid},
+                              {"iss": self.cid, "scope": ["rest_webservices"], "aud": url, "iat": now, "exp": now + 3600}, self.key)
+        d = _form(url, {"grant_type": "client_credentials", "client_assertion_type": "urn:ietf:params:oauth:client-assertion-type:jwt-bearer", "client_assertion": assertion})
+        self.access, self.exp = d["access_token"], now + int(d.get("expires_in") or 3600)
+        return self.access
+
     def _auth(self, method, url):
+        if self.m2m: return {"Authorization": "Bearer " + self._m2m_token()}
         if self.bearer: return {"Authorization": "Bearer " + self.bearer}
         ck, cs, tid, ts = self.tba                                  # OAuth 1.0a, HMAC-SHA256, the way NetSuite token-based auth signs requests
         u = urllib.parse.urlsplit(url); q = urllib.parse.parse_qsl(u.query)
