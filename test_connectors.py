@@ -146,6 +146,12 @@ zo = S.CX.Zendesk({"ZENDESK_BASE_URL": base, "ZENDESK_REFRESH_TOKEN": "zd-r1", "
 zo.test(); me = [x for x in SEEN if x[1] == "/api/v2/users/me.json"][-1]
 check("Zendesk OAuth: a refresh token gets a fresh access token, which is used as a Bearer token", zo.auth == "OAuth" and me[2] == "Bearer zd-fresh" and TOK[-1]["grant_type"] == "refresh_token" and zo.refresh == "zd-r2")
 check("API-token and token-based-auth connections carry the retirement notice", "April 30, 2027" in S.CX.Zendesk({"ZENDESK_SUBDOMAIN": "x", "ZENDESK_EMAIL": "a", "ZENDESK_API_TOKEN": "t"}).notice and "2027.1" in S.CX.NetSuite({"NETSUITE_ACCOUNT": "1", "NETSUITE_CONSUMER_KEY": "a", "NETSUITE_CONSUMER_SECRET": "b", "NETSUITE_TOKEN_ID": "c", "NETSUITE_TOKEN_SECRET": "d"}).notice)
+os.environ.update({"ZENDESK_CLIENT_ID": "zc", "ZENDESK_CLIENT_SECRET": "zs"}); os.environ.pop("ZENDESK_API_TOKEN", None); os.environ.pop("ZENDESK_EMAIL", None)
+u = S.zd_oauth_start(AP); qs = dict(urllib.parse.parse_qsl(u.split("?", 1)[1]))
+check("Sign in with Zendesk sends Finance to Zendesk's approval page with Tempo's client and return address", u.startswith(base + "/oauth/authorizations/new") and qs["client_id"] == "zc" and qs["redirect_uri"].endswith("/api/oauth/zendesk/callback"))
+check("a forged or expired return is refused", S.zd_oauth_finish({"code": "c", "state": "1." + "0" * 24}, AP) is not None and S.zd_oauth_finish({"code": "c", "state": qs["state"]}, {"role": "employee"}) is not None)
+err = S.zd_oauth_finish({"code": "the-code", "state": qs["state"]}, AP)
+check("coming back with Zendesk's code saves the tokens and connects with OAuth", err is None and S.ZD.auth == "OAuth" and json.load(open(S.CONN_FILE))["ZENDESK_OAUTH_TOKEN"] == "zd-fresh" and TOK[-1]["grant_type"] == "authorization_code")
 tba = S.CX.NetSuite({"NETSUITE_ACCOUNT": "1234567_SB1", "NETSUITE_CONSUMER_KEY": "ck", "NETSUITE_CONSUMER_SECRET": "cs", "NETSUITE_TOKEN_ID": "ti", "NETSUITE_TOKEN_SECRET": "ts"})
 h = tba._auth("POST", tba.base + "/services/rest/query/v1/suiteql?limit=1000&offset=0")["Authorization"]
 check("token-based auth signs with HMAC-SHA256 for the right account", tba.on and tba.base == "https://1234567-sb1.suitetalk.api.netsuite.com" and 'realm="1234567_SB1"' in h and "HMAC-SHA256" in h and "oauth_signature=" in h)
