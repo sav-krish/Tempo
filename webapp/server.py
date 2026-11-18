@@ -28,6 +28,19 @@ if os.path.exists(DEC_FILE):
 LANE = {"draft_reply": "Review & send", "internal_action_note": "Human action", "no_draft": "No reply"}
 
 
+# ----------------------------------------------------------------------------- activity log: who did what, for security reviews
+ACT_FILE = os.path.join(os.environ.get("STATE_DIR", os.path.join(ROOT, ".state")), "activity.jsonl")
+ACTIVITY = []
+if os.path.exists(ACT_FILE): ACTIVITY = [json.loads(l) for l in open(ACT_FILE) if l.strip()][-1000:]
+
+
+def log(who, action, detail=""):
+    e = {"at": dt.datetime.now().isoformat(timespec="seconds").replace("T", " "), "who": (who or {}).get("name") or (who or {}).get("email") or "Someone", "role": (who or {}).get("role", ""), "action": action, "detail": str(detail)[:300]}
+    ACTIVITY.append(e)
+    try: os.makedirs(os.path.dirname(ACT_FILE), exist_ok=True); open(ACT_FILE, "a").write(json.dumps(e) + "\n")
+    except Exception: pass
+
+
 def match(tid):
     if tid not in KEY: return None
     sc = S.score({tid: E.public(BY[tid])}, [KEY[tid]])["details"][0]
@@ -73,7 +86,7 @@ def set_owner(body, who):
     if not who or who["role"] != "ap": return {"ok": False}
     try: fixed = json.load(open(OWNER_FILE))
     except Exception: fixed = {}
-    fixed[str(int(body["ticket_id"]))] = (body.get("email") or "").lower()
+    fixed[str(int(body["ticket_id"]))] = (body.get("email") or "").lower(); log(who, "Reassigned an email", f"#{body['ticket_id']} to {body.get('email')}")
     os.makedirs(A.STATE_DIR, exist_ok=True); json.dump(fixed, open(OWNER_FILE, "w")); _memo.pop("owners", None)
     return {"ok": True, "owner": owners().get(int(body["ticket_id"]))}
 
@@ -387,6 +400,7 @@ def send_message(mid, who):
     d = next((x for x in APPROVED_REPLIES if x["id"] == mid), None)
     if not d or not who or who["role"] != "ap": return {"ok": False, "message": "That message cannot be sent."}
     if d.get("sent_at"): return {"ok": True, "already": True, **d}
+    log(who, "Sent a reply", f"{d['subject']} to {d['to']}")
     d.update({"status": "Sent", "sent_at": dt.datetime.now().isoformat(timespec="minutes").replace("T", " "), "sent_by": who.get("name") or "Reviewer", "delivery": deliver(d)})
     if d.get("vendor") and text_vendor(d["vendor"], f"Orchestra AP replied to you: \"{d['subject'][:60]}\". It is in your email and at {A.SITE}/vendor", "reply"): d["delivery"] += " The vendor was also texted."
     save_outbox()
@@ -504,9 +518,9 @@ def read_session(cookie):
 _tries = C.defaultdict(list)
 def login(body, ip):
     now = time.time(); _tries[ip] = [t for t in _tries[ip] if now - t < 300]
-    if len(_tries[ip]) >= 8: return 429, {"ok": False, "message": "Too many wrong passwords. Wait a few minutes."}, None
+    if len(_tries[ip]) >= 8: log({"name": (body.get("email") or "")[:80]}, "Sign-in blocked", "too many wrong passwords from one address"); return 429, {"ok": False, "message": "Too many wrong passwords. Wait a few minutes."}, None
     email, pw = (body.get("email") or "").strip().lower(), body.get("password") or ""
-    def bad_pw(): _tries[ip].append(now); return 401, {"ok": False, "message": "That email and password do not match. Check the email is typed exactly as it is on file."}, None      # only wrong passwords count toward the limit
+    def bad_pw(): _tries[ip].append(now); log({"name": email[:80]}, "Wrong password"); return 401, {"ok": False, "message": "That email and password do not match. Check the email is typed exactly as it is on file."}, None      # only wrong passwords count toward the limit
     if not email or not pw: return bad_pw()
     if SHARED_ON and hmac.compare_digest(pw.strip().lower().encode(), SHARED_PW.lower().encode()):
         verified = email if identity(email) else None
@@ -531,6 +545,7 @@ def finish_login(verified, body):
         return 403, {"ok": False, "switch": "vendor", "message": "Sorry, we couldn’t find you as Orchestra staff. Are you a vendor instead?"}, None
     if door == "vendor" and who["role"] != "vendor":
         return 403, {"ok": False, "switch": "staff", "message": "Sorry, we couldn’t find you as a vendor. Do you work at Orchestra instead?"}, None
+    log(who, "Signed in")
     return 200, {"ok": True, "role": who["role"], "name": who["name"], "go": "/vendor" if who["role"] == "vendor" else "/team"}, make_session(who)
 
 
@@ -669,7 +684,7 @@ def my_approve(body, who):
                     note = A.vendor_notice(b, P, "approved")
                     if note: LIVE_OUTBOX.insert(0, {**note, "status": "DRAFT - not sent", "at": d["at"][:16].replace("T", " ")})
             else: continue
-            f.write(json.dumps(d) + "\n"); n += 1
+            f.write(json.dumps(d) + "\n"); n += 1; log(who, "Took back an approval" if undo else "Approved an invoice", P.bill_by_id[bid]["tranId"])
     return {"ok": True, "changed": n, **my_work(who)}
 
 
@@ -974,6 +989,7 @@ def save_connection(body, who):
             if n in names and v: saved[n] = v
         missing = [f["label"] for f in c["fields"] if not f["optional"] and not (saved.get(f["name"]) or os.environ.get(f["name"]))]
         if missing: return {"ok": False, "message": "Still needed: " + ", ".join(missing) + "."}
+    log(who, ("Disconnected " if body.get("disconnect") else "Changed connection: ") + c["name"], ", ".join(n for n in (body.get("values") or {}) if (body.get("values") or {}).get(n)))
     os.makedirs(A.STATE_DIR, exist_ok=True); json.dump(saved, open(CONN_FILE, "w"))
     try: os.chmod(CONN_FILE, 0o600)
     except Exception: pass
@@ -1031,6 +1047,7 @@ def settings():
 
 def save_settings(body, who):
     if not who or who["role"] != "ap": return {"ok": False}
+    log(who, "Turned automatic answers " + ("on" if body.get("auto_send") else "off"))
     cur = settings(); cur["auto_send"] = bool(body.get("auto_send")); cur["changed_by"] = who.get("name"); cur["changed_at"] = _now()
     os.makedirs(A.STATE_DIR, exist_ok=True); json.dump(cur, open(SETTINGS_FILE, "w"))
     return {"ok": True, **cur}
@@ -1182,7 +1199,7 @@ def thread_apply(body, who):
     if not th or not who or who["role"] != "ap": return {"ok": False, "message": "Only Finance can update a record."}
     sug = record_suggestion(th)
     if not sug or sug["value"] != str(body.get("value", "")).upper(): return {"ok": False, "message": "That suggestion has changed. Open the thread again."}
-    b = P.bill_by_id[str(th["topic"]["ref"])]; b["poNumber"] = sug["value"]; note = ""
+    b = P.bill_by_id[str(th["topic"]["ref"])]; b["poNumber"] = sug["value"]; note = ""; log(who, "Updated a record from a thread", f"PO {sug['value']} on {b['tranId']}")
     if NS.on:
         try:
             url = f"{NS.base}/services/rest/record/v1/vendorBill/{b['internalId']}"; CX._http("PATCH", url, NS._auth("PATCH", url), {"otherRefNum": sug["value"]}); note = " and in NetSuite"
@@ -1495,7 +1512,7 @@ def vendor_sms(body, who):
         p["tries"] = p.get("tries", 0) + 1
         if p["tries"] > 5: p.pop("code", None); _sms_save(); return {"ok": False, "message": "Too many tries. Send a new code.", **sms_view(vid)}
         if not hmac.compare_digest(hashlib.sha256(str(body.get("code", "")).strip().encode()).hexdigest(), p["code"]): _sms_save(); return {"ok": False, "message": "That code does not match.", **sms_view(vid)}
-        p.update({"verified": True, "verified_at": _now()}); p.pop("code", None)
+        p.update({"verified": True, "verified_at": _now()}); p.pop("code", None); log(who or {"name": P.vendor_by_id[str(vid)]["companyName"]}, "Turned on texts", "number ending " + p["phone"][-4:])
         text_raw(vid, p["phone"], f"Orchestra AP: texts are on for {P.vendor_by_id[str(vid)]['companyName']}. Text an invoice number any time for its status. Reply STOP to stop.")
     elif act == "events": p["events"] = [e for e in (body.get("events") or []) if e in SMS_EVENTS]
     elif act == "remove": SMS.pop(str(vid), None)
@@ -1664,6 +1681,7 @@ class H(BaseHTTPRequestHandler):
             if not r: return self.send(404, {"error": "That file is not available."})
             self.send_response(200); self.send_header("Content-Type", "application/pdf" if r[0].endswith(".pdf") else "text/csv; charset=utf-8"); self.send_header("Content-Length", str(len(r[1])))
             self.send_header("Content-Disposition", 'attachment; filename="' + r[0] + '"'); self.send_header("Cache-Control", "no-store"); self.send_header("X-Content-Type-Options", "nosniff"); self.end_headers(); self.wfile.write(r[1]); return
+        if p == "/api/activity": return self.send(200, {"items": list(reversed(ACTIVITY))[:200]} if w and w["role"] == "ap" else {"items": []})
         if p == "/api/connections": return self.send(200, connections())
         if p.startswith("/api/docs/file/"):
             d = next((x for x in DOCS.items if x["id"] == p.rsplit("/", 1)[1] and x.get("source") == "upload"), None)
@@ -1734,6 +1752,7 @@ class H(BaseHTTPRequestHandler):
             if self.path == "/api/docs/review":
                 if not w or w["role"] != "ap": return self.send(403, {"ok": False})
                 d = DOCS.review(body.get("id"), bool(body.get("ok")), w.get("name"), body.get("note"))
+                if d: log(w, ("Accepted " if body.get("ok") else "Sent back ") + "a vendor document", f"{d['type']} for {P.vendor_by_id.get(d['vendor'], {}).get('companyName', d['vendor'])}")
                 return self.send(200, {"ok": bool(d), **(doc_status(d["vendor"]) if d else {})})
             if self.path == "/api/threads/new": return self.send(200, thread_new(body, w))
             if self.path == "/api/threads/post": return self.send(200, thread_act(body, w))
