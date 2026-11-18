@@ -562,9 +562,32 @@ import documents as DOC
 DOCS = DOC.Store(A.STATE_DIR)
 
 
+# Records from other systems (contract management, CRM), pushed through the middleware: {"contracts": [{"vendor": "3000", "status": "Signed",
+# "signed": "2026-02-01", "entity": "Orchestra Studio LLC", "source": "Ironclad"}]}. They answer "is the contract really signed?" without asking around.
+CONTRACT_FILE = os.path.join(A.STATE_DIR, "contracts.json")
+try: CONTRACTS = json.load(open(CONTRACT_FILE))
+except Exception: CONTRACTS = {}
+
+
+def save_contracts(rows):
+    n = 0
+    for r in rows or []:
+        vid = str(r.get("vendor") or r.get("vendor_id") or "")
+        if vid in P.vendor_by_id:
+            CONTRACTS[vid] = {k: str(r.get(k) or "")[:120] for k in ("status", "signed", "entity", "source", "name")}; n += 1
+    if n: os.makedirs(A.STATE_DIR, exist_ok=True); json.dump(CONTRACTS, open(CONTRACT_FILE, "w"))
+    return n
+
+
 def doc_status(vid):
     v = P.vendor_by_id.get(str(vid)) or {}
-    return {**DOCS.checklist(vid, v.get("isPerson") == "T"), "vendor": v.get("companyName", ""), "vendor_id": str(vid)}
+    st = {**DOCS.checklist(vid, v.get("isPerson") == "T"), "vendor": v.get("companyName", ""), "vendor_id": str(vid)}
+    c = CONTRACTS.get(str(vid))
+    st["checks"] = [{"name": "Contract signed", "source": (c or {}).get("source") or "contract system",
+                     "state": "unknown" if not c else "accepted" if c["status"].lower() in ("signed", "executed", "active") else "missing",
+                     "detail": (f"{c['status']}" + (f" on {E.fdate(c['signed'])}" if c.get("signed") and re.match(r"\d{4}-\d\d-\d\d", c["signed"]) else "") + (f" · contracting entity {c['entity']}" if c.get("entity") else "")) if c else "Not connected yet. Push contract records through the middleware to show it here."}]
+    if c and st["checks"][0]["state"] == "missing": st["complete"] = False
+    return st
 
 
 def doc_override(t):
@@ -899,8 +922,11 @@ def sync_loop():
 
 def sync_push(body, key):
     if not SYNC_KEY or not hmac.compare_digest(key or "", SYNC_KEY): return 403, {"ok": False, "error": "Wrong or missing X-Tempo-Key."}
-    rec, tickets = CX.from_push(body)
-    got = apply_sync(rec, tickets, "push"); SYNC["push"].update({"ok": True, "at": _now(), "got": got})
+    contracts = save_contracts(body.get("contracts")) if isinstance(body, dict) else 0
+    rec, tickets = CX.from_push({k: v for k, v in (body or {}).items() if k != "contracts"})
+    got = apply_sync(rec, tickets, "push")
+    if contracts: got["records"] = {**got["records"], "contracts": contracts}
+    SYNC["push"].update({"ok": True, "at": _now(), "got": got})
     return 200, {"ok": True, **got}
 
 
@@ -927,6 +953,7 @@ CONNECTORS = {
     "push": {"name": "Middleware", "role": "Celigo or any integration tool can push records straight to Tempo", "fields": [F("SYNC_KEY", "Push key", "Press Make a key", True)],
         "steps": ["Press Make a key, then Save and connect.", "In Celigo (or any integration tool), add an HTTP step that sends a POST to the address below, with the header X-Tempo-Key set to your key and Content-Type set to application/json.",
                   "Send records in the same shape as the case data, under any of these names: tickets, vendor_bills, bill_payments, payment_runs, vendors, employees, users.",
+                  "Records from other systems can come the same way. Contracts from the contract management platform go under contracts, one per vendor: vendor (its NetSuite ID), status, signed date, contracting entity, and source.",
                   "Each push shows here with what changed. A push with the wrong key is refused."]},
     "slack": {"name": "Slack", "role": "Thread messages are posted to a channel, and /tempo INV-12345 shows where an invoice stands", "fields": [
         F("SLACK_WEBHOOK_URL", "Incoming webhook URL", "Starts with https://hooks.slack.com/", True), F("SLACK_SIGNING_SECRET", "Signing secret", "For the /tempo command", True, optional=True)],
@@ -1270,7 +1297,7 @@ def vendor_docs(body, who):
     vid = vendor_id(body, who)
     if not vid: return {"ok": False, "message": "Please sign in again."}
     if body.get("profile"): DOCS.set_profile(vid, body["profile"])
-    return {"ok": True, **doc_status(vid)}
+    return {"ok": True, **{k: v for k, v in doc_status(vid).items() if k != "checks"}}          # internal checks (contracts) stay internal
 
 
 def doc_request(body, who):
