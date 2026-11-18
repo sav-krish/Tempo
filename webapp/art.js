@@ -62,7 +62,7 @@ function tour(role,name,key,force){let seen=false;try{seen=localStorage.getItem(
  draw();document.body.append(ov)}
 
 // Mozart's picture: Orchestra's own artwork at /brand/mozart.png when it is there, otherwise the drawn version.
-const mzFace=()=>el('img',{src:'/brand/mozart.png',alt:'',class:'mz-face',onerror:e=>{e.target.onerror=null;e.target.src='/brand/mozart.svg'}});
+const mzFace=()=>el('img',{src:'/brand/mozart',alt:'',class:'mz-face'});
 // ---- Mozart: the helper at the bottom right, on every signed-in page.
 function harmony(o){let started=false;
  const log=el('div',{class:'chat'}),chips=el('div',{class:'chips',style:'margin-top:14px'}),inp=el('input',{placeholder:'Ask Mozart, or type an invoice number','aria-label':'Your question'});
