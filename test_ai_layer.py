@@ -2,7 +2,7 @@
 """Tests the Gemini layer WITHOUT network: a fake transport stands in for the API.
 Proves retries, model fallback, caching, schema rejection, polish gating, and that a wrong/malicious AI answer cannot weaken safety.
 Run: python3 test_ai_layer.py     (live check against the real API: python3 eval_ai.py)"""
-import json, shutil, tempfile, urllib.error, io
+import os, json, shutil, tempfile, urllib.error, io
 import payment_status_copilot as C
 
 class Fake(C.AIReader):
@@ -96,4 +96,13 @@ r = C.ai_assist(Fake([assist_json(good_p.replace("October 22", "October 23"))]),
 r = C.ai_assist(Fake([assist_json(good_p + " We will pay you an extra $500.")]), calm_ctx, orig); check("AI-written reply that adds a promise or amount is thrown away", r["reply"] is None)
 f = Fake([429, 429, 429, assist_json(good_p)]); r = C.ai_assist(f, calm_ctx, orig); check("out-of-quota models are skipped until one answers", r and r["reply"] == good_p and len(f.seen) == 4)
 check("when no model answers, the caller gets None and falls back to the records", C.ai_assist(Fake([429, 429, 429, 429]), calm_ctx, orig) is None)
+os.environ.update({"AI_BASE_URL": "https://models.example/v1", "AI_MODEL": "any-model", "AI_API_KEY": "k"})
+class FakeOA(C.AIReader):
+    def __init__(self, reply): super().__init__(cache_dir=tempfile.mkdtemp(), throttle=0); self.reply, self.seen = reply, []
+    def _post(self, url, headers, body): self.seen.append((url, headers, body)); return {"choices": [{"message": {"content": self.reply}}]}
+oa = FakeOA(assist_json(orig)); r = C.ai_assist(oa, calm_ctx, orig)
+check("any OpenAI-compatible model can be used instead of Gemini, with the same fact checks", r and r["reply"] == orig and oa.seen[0][0] == "https://models.example/v1/chat/completions" and oa.seen[0][2]["model"] == "any-model" and oa.seen[0][1]["Authorization"] == "Bearer k")
+bad = FakeOA(assist_json(orig.replace("October 22", "October 29"))); r = C.ai_assist(bad, calm_ctx, orig)
+check("and a changed date from that model is thrown away just the same", r is not None and r["reply"] is None)
+for k in ("AI_BASE_URL", "AI_MODEL", "AI_API_KEY"): os.environ.pop(k)
 print("\nALL PASS" if ok else "\nSOME FAILED"); raise SystemExit(0 if ok else 1)

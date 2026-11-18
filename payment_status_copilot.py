@@ -325,6 +325,11 @@ class AIReader:
         first = model or os.environ.get("COPILOT_MODEL")
         self.models = ([first] if first else []) + [m for m in self.MODELS if m != first]
         self.key = key or os.environ.get("GEMINI_API_KEY")
+        # Not tied to one AI company: AI_BASE_URL + AI_MODEL + AI_API_KEY switch to any OpenAI-compatible endpoint
+        # (OpenAI, Anthropic's compatible endpoint, Azure, or a model Orchestra hosts). The fact checker guards every model the same way.
+        self.base = (os.environ.get("AI_BASE_URL") or "").rstrip("/")
+        if self.base and not key:
+            self.key, self.models = os.environ.get("AI_API_KEY") or "none", [os.environ.get("AI_MODEL") or "default"]
         self.last_error, self.calls, self.cache_hits, self.model_used = None, 0, 0, None
         self._good, self._skip, self._down_until = None, {}, 0
 
@@ -343,6 +348,7 @@ class AIReader:
         import time
         now = time.time()
         if self._down_until > now: return None
+        if self.base: return self._generate_openai(prompt, schema, max_tokens)
         body = {"contents": [{"role": "user", "parts": [{"text": prompt}]}], "generationConfig": {"temperature": 0, "maxOutputTokens": max_tokens}}
         if schema: body["generationConfig"].update({"responseMimeType": "application/json", "responseSchema": schema})
         headers = {"x-goog-api-key": self.key or "", "Content-Type": "application/json"}
@@ -370,6 +376,22 @@ class AIReader:
                     self.last_error = f"{type(e).__name__} from {model}: {str(e)[:80]}"; self._skip[model] = time.time() + 90; break
         self._down_until = time.time() + 45
         return None
+
+    def _generate_openai(self, prompt, schema, max_tokens):
+        import time
+        body = {"model": self.models[0], "messages": [{"role": "user", "content": prompt + ("\nAnswer with JSON only." if schema else "")}], "temperature": 0, "max_tokens": max_tokens}
+        if schema: body["response_format"] = {"type": "json_object"}
+        try:
+            self.calls += 1
+            r = self._post(self.base + "/chat/completions", {"Authorization": "Bearer " + self.key, "Content-Type": "application/json"}, body)
+            text = r["choices"][0]["message"]["content"] or ""
+            if not text.strip(): self.last_error = "empty answer"; return None
+            self.model_used, self.last_error = self.models[0], None; return text
+        except urllib.error.HTTPError as e:
+            self.last_error = f"HTTP {e.code} from {self.models[0]}"
+        except Exception as e:
+            self.last_error = f"{type(e).__name__} from {self.models[0]}: {str(e)[:80]}"
+        self._down_until = time.time() + 45; return None
 
     def _cached(self, kind, text, fn):
         key = hashlib.sha256((kind + "|" + (self.models[0] or "") + "|" + text).encode()).hexdigest()[:24]
