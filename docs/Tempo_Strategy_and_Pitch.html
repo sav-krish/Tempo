@@ -122,12 +122,12 @@ table{width:100%;border-collapse:collapse;margin:6px 0 12px;font-size:9.5pt;brea
 <tr><td>Is this really connected to Zendesk and NetSuite?</td><td>The connectors are built to their real APIs (Zendesk incremental export and ticket comments; NetSuite SuiteQL and REST record writes) and tested against stand-in servers. Going live needs their API credentials and the payment-run field names.</td></tr>
 <tr><td>Why not just use Zendesk macros?</td><td>A macro can't read NetSuite, can't tell a bank-change email from a status question, and can't check that a date is real.</td></tr>
 <tr><td>What about Celigo?</td><td>Tempo doesn't compete with it. Celigo can push records straight to Tempo's endpoint, in the same format as the case data.</td></tr>
-<tr><td>How do vendors sign in?</td><td>Their email on file plus a password today (Supabase). A one-time email link or SSO is the production choice; we'd ask Orchestra which.</td></tr>
+<tr><td>How do vendors sign in?</td><td>For the demo, any email on file with the password Tempo. In production: a one-time email link or SSO, whichever Orchestra prefers. The shared password is switched off with one setting.</td></tr>
 <tr><td>Incentives?</td><td>Yes, if they're tied to time-to-close, not ticket count. Counting tickets rewards cherry-picking the easy ones, and the routing already gives seniors fewer, harder ones on purpose.</td></tr>
 <tr><td>What happens to the 17% that need a person?</td><td>They arrive with the facts already pulled, assigned to the right person, with a thread ready if they need the approver.</td></tr></table>
 
 <h2>9. Before Thursday</h2>
-<ul><li>On Render: set <code>SECRET</code> (keeps people signed in), and optionally <code>SLACK_WEBHOOK_URL</code> for the Slack demo.</li>
+<ul><li>Everyone signs in with their email on file and the password <b>Tempo</b>.</li><li>On Render: set <code>SECRET</code> (keeps people signed in). For the Slack demo, connect Slack from the Connections tab (How to connect walks through it).</li><li>For the threads demo, sign in as Ulla in one window and as an approver in another: a reply pops up on the other screen within seconds.</li>
 <li>For the video, switch on automatic answers only if you want to show it; switch it off again after.</li>
 <li>Ask at Q&amp;A: Zendesk API access for a sandbox, NetSuite sandbox and token-based auth, and the payment-run record's field names.</li>
 <li>Run all six test files; each should end with ALL PASS.</li></ul>
