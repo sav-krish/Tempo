@@ -793,17 +793,122 @@ def sync_push(body, key):
     return 200, {"ok": True, **got}
 
 
+# What each connection needs, and the exact clicks to get it. Finance can enter the values here; they are kept in STATE_DIR
+# (secret values are never sent back to the browser). Values set in Render's Environment work too and survive restarts.
+CONN_FILE = os.path.join(A.STATE_DIR, "connections.json")
+ENV_AT_START = dict(os.environ)
+F = lambda name, label, hint="", secret=False, optional=False: {"name": name, "label": label, "hint": hint, "secret": secret, "optional": optional}
+CONNECTORS = {
+    "zendesk": {"name": "Zendesk", "role": "Payment emails come in; replies go back on the same ticket, so they land in the sender's thread", "fields": [
+        F("ZENDESK_SUBDOMAIN", "Subdomain", "The part before .zendesk.com, e.g. orchestra"), F("ZENDESK_EMAIL", "Zendesk user email", "The admin or agent the token belongs to"),
+        F("ZENDESK_API_TOKEN", "API token", "", True), F("ZENDESK_GROUP_ID", "AP group ID", "Only read this group's tickets", optional=True)],
+        "steps": ["In Zendesk, open Admin Center, then Apps and integrations, then APIs, then Zendesk API.", "Turn on Token access. Press Add API token, name it Tempo, and copy the token (Zendesk shows it once).",
+                  "Enter your subdomain, the email of the Zendesk user who made the token, and the token. To read only the AP group, add its group ID (Admin Center, People, Groups: the number at the end of the group's address).",
+                  "Press Save and connect, then Test. Tempo checks for new emails every few minutes; Sync now runs it straight away."]},
+    "netsuite": {"name": "NetSuite", "role": "Invoices, approvals, payments and payment runs; approvals made in Tempo are written back", "fields": [
+        F("NETSUITE_ACCOUNT", "Account ID", "e.g. 1234567, or 1234567_SB1 for a sandbox"), F("NETSUITE_CONSUMER_KEY", "Consumer key", "", True), F("NETSUITE_CONSUMER_SECRET", "Consumer secret", "", True),
+        F("NETSUITE_TOKEN_ID", "Token ID", "", True), F("NETSUITE_TOKEN_SECRET", "Token secret", "", True)],
+        "steps": ["Setup, Company, Enable Features, SuiteCloud tab: tick REST Web Services and Token-Based Authentication.",
+                  "Setup, Integration, Manage Integrations, New: name it Tempo, tick Token-Based Authentication, save, and copy the consumer key and secret (shown once).",
+                  "Use a role with REST Web Services and Log in using Access Tokens, view access to Vendors, Employees, Bills, Bill Payments and the payment-run record, and edit access to Bills so approvals can be written back.",
+                  "Setup, Users/Roles, Access Tokens, New: choose the Tempo integration, the user and that role, and copy the token ID and secret.",
+                  "Your account ID is under Setup, Company, Company Information.", "Enter the five values, press Save and connect, then Test."]},
+    "push": {"name": "Middleware", "role": "Celigo or any integration tool can push records straight to Tempo", "fields": [F("SYNC_KEY", "Push key", "Press Make a key", True)],
+        "steps": ["Press Make a key, then Save and connect.", "In Celigo (or any integration tool), add an HTTP step that sends a POST to the address below, with the header X-Tempo-Key set to your key and Content-Type set to application/json.",
+                  "Send records in the same shape as the case data, under any of these names: tickets, vendor_bills, bill_payments, payment_runs, vendors, employees, users.",
+                  "Each push shows here with what changed. A push with the wrong key is refused."]},
+    "slack": {"name": "Slack", "role": "Thread messages are posted to a channel, and /tempo INV-12345 shows where an invoice stands", "fields": [
+        F("SLACK_WEBHOOK_URL", "Incoming webhook URL", "Starts with https://hooks.slack.com/", True), F("SLACK_SIGNING_SECRET", "Signing secret", "For the /tempo command", True, optional=True)],
+        "steps": ["Go to api.slack.com/apps, press Create New App, choose From scratch, name it Tempo and pick your workspace.",
+                  "Incoming Webhooks: turn it on, press Add New Webhook to Workspace, choose the channel, and copy the webhook URL.",
+                  "Slash Commands, Create New Command: command /tempo, Request URL below, short description Where an invoice stands.",
+                  "Basic Information, App Credentials: copy the Signing Secret.", "Install the app to your workspace, enter both values, press Save and connect, then Test. Test posts a hello to the channel."]},
+    "email": {"name": "Email", "role": "Sends replies by email when Zendesk is not connected", "fields": [
+        F("SMTP_HOST", "Mail server", "smtp.gmail.com or smtp.office365.com"), F("SMTP_PORT", "Port", "Usually 587", optional=True), F("SMTP_USER", "Username", "Usually the full email address"),
+        F("SMTP_PASS", "Password", "For Gmail, an app password", True), F("MAIL_FROM", "Send from", "e.g. ap@orchestra.com"), F("MAIL_TEST_TO", "Send everything to", "For demos: your own address, so no vendor is emailed", optional=True)],
+        "steps": ["Use the AP mailbox's sign-in. Google Workspace: server smtp.gmail.com, port 587, and an app password (Google Account, Security, 2-Step Verification, App passwords). Microsoft 365: smtp.office365.com, port 587.",
+                  "Send from is the address replies come from.", "For a demo, put your own address in Send everything to, so no real vendor is emailed.",
+                  "Press Save and connect, then Test. Test only signs in to the mail server; it sends nothing."]},
+    "gemini": {"name": "Gemini", "role": "Reads each email and words the reply; its wording is used only if every fact matches the records", "fields": [F("GEMINI_API_KEY", "API key", "", True)],
+        "steps": ["Go to aistudio.google.com and press Get API key, then Create API key.", "Paste it here, press Save and connect, then Test."]},
+}
+SYNC_THREAD = {"on": False}
+
+
+def _saved():
+    try: return json.load(open(CONN_FILE))
+    except Exception: return {}
+
+
+def apply_connections():
+    """Rebuild every connection from Render's settings plus anything saved in Tempo."""
+    global ZD, NS, SYNC_KEY, SLACK_HOOK, SLACK_SECRET, MAIL_ON, AI
+    for k, v in _saved().items(): os.environ[k] = v
+    ZD, NS = CX.Zendesk(), CX.NetSuite()
+    SYNC_KEY, SLACK_HOOK, SLACK_SECRET = os.environ.get("SYNC_KEY", ""), os.environ.get("SLACK_WEBHOOK_URL", ""), os.environ.get("SLACK_SIGNING_SECRET", "")
+    MAIL_ON = bool(os.environ.get("SMTP_HOST") and os.environ.get("MAIL_FROM"))
+    if bool(os.environ.get("GEMINI_API_KEY")) != AI.available: AI = E.AIReader(cache_dir=os.path.join(ROOT, ".llm_cache"))
+    if (ZD.on or NS.on) and not SYNC_THREAD["on"] and SYNC_THREAD.get("serving"):
+        SYNC_THREAD["on"] = True; threading.Thread(target=sync_loop, daemon=True).start()
+
+
+def save_connection(body, who):
+    if not who or who["role"] != "ap": return {"ok": False, "message": "Only Finance can change connections."}
+    c = CONNECTORS.get(body.get("key"))
+    if not c: return {"ok": False, "message": "Unknown connection."}
+    names = {f["name"] for f in c["fields"]}; saved = _saved()
+    if body.get("disconnect"):
+        for n in names:
+            saved.pop(n, None)
+            if n in ENV_AT_START: os.environ[n] = ENV_AT_START[n]
+            else: os.environ.pop(n, None)
+    else:
+        for n, v in (body.get("values") or {}).items():
+            v = str(v or "").strip()[:500]
+            if n in names and v: saved[n] = v
+        missing = [f["label"] for f in c["fields"] if not f["optional"] and not (saved.get(f["name"]) or os.environ.get(f["name"]))]
+        if missing: return {"ok": False, "message": "Still needed: " + ", ".join(missing) + "."}
+    os.makedirs(A.STATE_DIR, exist_ok=True); json.dump(saved, open(CONN_FILE, "w"))
+    try: os.chmod(CONN_FILE, 0o600)
+    except Exception: pass
+    apply_connections()
+    return {"ok": True, **connections()}
+
+
+def test_connection(body, who):
+    if not who or who["role"] != "ap": return {"ok": False, "message": "Only Finance can test connections."}
+    k = body.get("key")
+    try:
+        if k == "zendesk": return {"ok": ZD.on, "message": ZD.test() if ZD.on else "Not set up yet."}
+        if k == "netsuite": return {"ok": NS.on, "message": NS.test() if NS.on else "Not set up yet."}
+        if k == "gemini":
+            r = ai_test(); return {"ok": r["ok"], "message": f"Answered in {r['seconds']} s ({r['model']})." if r["ok"] else "Not answering: " + str(r["error"])}
+        if k == "slack":
+            if not SLACK_HOOK: return {"ok": False, "message": "Not set up yet."}
+            CX._http("POST", SLACK_HOOK, body={"text": "Tempo is connected to this channel. Thread messages will appear here."}, timeout=10); return {"ok": True, "message": "Posted a hello to the channel."}
+        if k == "email":
+            if not MAIL_ON: return {"ok": False, "message": "Not set up yet."}
+            with smtplib.SMTP(os.environ["SMTP_HOST"], int(os.environ.get("SMTP_PORT", "587") or 587), timeout=20) as srv:
+                srv.starttls(context=ssl.create_default_context())
+                if os.environ.get("SMTP_USER"): srv.login(os.environ["SMTP_USER"], os.environ.get("SMTP_PASS", ""))
+            return {"ok": True, "message": "Signed in to the mail server. Nothing was sent."}
+        if k == "push": return {"ok": bool(SYNC_KEY), "message": "Ready. Pushes with this key are accepted." if SYNC_KEY else "Make a key first."}
+    except urllib.error.HTTPError as e:
+        return {"ok": False, "message": f"Refused ({e.code}). Check the values: {e.reason}."}
+    except Exception as e:
+        return {"ok": False, "message": f"Could not connect ({type(e).__name__}: {str(e)[:160]})."}
+    return {"ok": False, "message": "Unknown connection."}
+
+
 def connections():
     src = "Live" if (ZD.on or NS.on or SYNC["push"].get("at")) else "Sample data pack"
-    return {"source": src, "minutes": SYNC_MIN, "tickets": len(P.tickets), "bills": len(P.bills),
-            "items": [{"key": "zendesk", "name": "Zendesk", "role": "Payment emails come in; replies go back in the same thread", "on": ZD.on, **SYNC["zendesk"],
-                       "setup": "ZENDESK_SUBDOMAIN, ZENDESK_EMAIL, ZENDESK_API_TOKEN"},
-                      {"key": "netsuite", "name": "NetSuite", "role": "Invoices, approvals, payments and payment runs; approvals are written back", "on": NS.on, **SYNC["netsuite"],
-                       "setup": "NETSUITE_ACCOUNT and NETSUITE_TOKEN (or the four token-based auth keys)"},
-                      {"key": "push", "name": "Middleware", "role": "Any integration platform can push records to Tempo", "on": bool(SYNC_KEY), **SYNC["push"],
-                       "setup": "SYNC_KEY, then POST to /api/sync/push with the header X-Tempo-Key"},
-                      {"key": "email", "name": "Email", "role": "Sends replies when Zendesk is not connected", "on": MAIL_ON, "setup": "SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS, MAIL_FROM"},
-                      {"key": "gemini", "name": "Gemini", "role": "Reads each email and drafts the wording", "on": AI.available, "setup": "GEMINI_API_KEY"}]}
+    on = {"zendesk": ZD.on, "netsuite": NS.on, "push": bool(SYNC_KEY), "slack": bool(SLACK_HOOK), "email": MAIL_ON, "gemini": AI.available}
+    saved = _saved(); items = []
+    for key, c in CONNECTORS.items():
+        fields = [{**f, "set": bool(os.environ.get(f["name"])), "value": "" if f["secret"] else os.environ.get(f["name"], ""), "here": f["name"] in saved} for f in c["fields"]]
+        items.append({"key": key, "name": c["name"], "role": c["role"], "on": on[key], **SYNC.get(key, {}), "fields": fields, "steps": c["steps"], "saved_here": any(f["here"] for f in fields)})
+    return {"source": src, "minutes": SYNC_MIN, "tickets": len(P.tickets), "bills": len(P.bills), "items": items, "site": A.SITE,
+            "urls": {"push": "/api/sync/push", "slack": "/api/slack/command"}}
 
 
 # ----------------------------------------------------------------------------- answer verified status emails automatically (Finance switches this on)
@@ -1172,7 +1277,8 @@ if os.path.exists(INTAKE_FILE):
         try: _d = json.loads(_l); add_ticket(_d["ticket"], _d.get("users") or [], save=False)
         except Exception: pass
 threading.Thread(target=warm, daemon=True).start()
-if (ZD.on or NS.on) and __name__ == "__main__": threading.Thread(target=sync_loop, daemon=True).start()
+SYNC_THREAD["serving"] = __name__ == "__main__"
+apply_connections()
 
 
 class H(BaseHTTPRequestHandler):
@@ -1291,6 +1397,8 @@ class H(BaseHTTPRequestHandler):
                     b = json.dumps(out).encode(); self.send_response(200); self.send_header("Content-Type", "application/json"); self.send_header("Content-Length", str(len(b))); self.send_header("Set-Cookie", self.cookie(sess, SESSION_HOURS * 3600)); self.send_header("Cache-Control", "no-store"); self.end_headers(); self.wfile.write(b); return
                 return self.send(code, out)
             if self.path == "/api/sync/push": return self.send(*sync_push(body, self.headers.get("X-Tempo-Key")))
+            if self.path == "/api/connections/save": return self.send(200, save_connection(body, w))
+            if self.path == "/api/connections/test": return self.send(200, test_connection(body, w))
             if self.path == "/api/sync/now": return self.send(200, {"ok": True, "result": sync_all(), **connections()})
             if self.path == "/api/settings": return self.send(200, save_settings(body, w))
             if self.path == "/api/vendor/docs": return self.send(200, vendor_docs(body, w))
