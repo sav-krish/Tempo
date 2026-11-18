@@ -397,7 +397,11 @@ def vid_of(tok):
 #   Finance staff -> the whole workspace ("ap") | any other active employee -> only their own approvals ("employee") | a vendor's remittance contact -> only that vendor ("vendor")
 import urllib.request, urllib.error, time
 SB_URL, SB_PUB = os.environ.get("SUPABASE_URL", "").rstrip("/"), os.environ.get("SUPABASE_PUBLISHABLE_KEY", "")
-AUTH_ON = bool(SB_URL and SB_PUB)
+# One shared demo password for every account on file (staff and vendors). Checked here, so it does not depend on Supabase's
+# password rules. Change it with SIGNIN_PASSWORD; set SIGNIN_PASSWORD=off to use only each person's Supabase password.
+SHARED_PW = os.environ.get("SIGNIN_PASSWORD", "Tempo")
+SHARED_ON = SHARED_PW.lower() != "off"
+AUTH_ON = bool(SB_URL and SB_PUB) or (SHARED_ON and bool(os.environ.get("HOST") or os.environ.get("RENDER")))
 SESSION_HOURS = 12
 VENDOR_LOGIN = {k.lower(): v for k, v in P.contact_vendor.items() if k.lower() not in P.emp_by_email}      # every contact on file for a vendor may sign in
 
@@ -443,6 +447,11 @@ def login(body, ip):
     email, pw = (body.get("email") or "").strip().lower(), body.get("password") or ""
     def bad_pw(): _tries[ip].append(now); return 401, {"ok": False, "message": "That email and password do not match. Check the email is typed exactly as it is on file."}, None      # only wrong passwords count toward the limit
     if not email or not pw: return bad_pw()
+    if SHARED_ON and hmac.compare_digest(pw.strip().lower().encode(), SHARED_PW.lower().encode()):
+        verified = email if identity(email) else None
+        if not verified: return 403, {"ok": False, "message": "We could not find that email on file. Check it is typed exactly as Orchestra has it."}, None
+        return finish_login(verified, body)
+    if not (SB_URL and SB_PUB): return bad_pw()
     try:
         try: verified = sb_password_login(email, pw).lower()
         except urllib.error.HTTPError as e:
@@ -450,6 +459,10 @@ def login(body, ip):
             verified = sb_password_login(email, pw.strip()).lower()          # a pasted password often carries a stray space
     except urllib.error.HTTPError as e: return bad_pw() if e.code in (400, 401, 403, 422) else (502, {"ok": False, "message": "Sign-in service is not responding. Try again."}, None)
     except Exception: return 502, {"ok": False, "message": "Sign-in service is not responding. Try again."}, None
+    return finish_login(verified, body)
+
+
+def finish_login(verified, body):
     who = identity(verified)
     if not who: return 403, {"ok": False, "message": "This account has no access to Tempo."}, None
     door = body.get("as")          # which side of the sign-in page they chose
@@ -1211,7 +1224,7 @@ class H(BaseHTTPRequestHandler):
         if self.locked(): return
         p = self.path.split("?")[0]
         w = self.who()
-        if p == "/api/me": return self.send(200, {"auth": AUTH_ON, **({k: w[k] for k in ("role", "name", "email", "title")} if w else {"role": None})})
+        if p == "/api/me": return self.send(200, {"auth": AUTH_ON, "hint": SHARED_PW if SHARED_ON and AUTH_ON else None, **({k: w[k] for k in ("role", "name", "email", "title")} if w else {"role": None})})
         if p == "/api/my": return self.send(200, my_work(w))
         if p == "/api/approved": return self.send(200, approved_queue())
         if p == "/api/lookup": return self.send(200, lookup(urllib.request.unquote((self.path.split("q=", 1) + [""])[1].split("&")[0]).replace("+", " ")))
@@ -1344,6 +1357,6 @@ class H(BaseHTTPRequestHandler):
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", "8790"))
     host = os.environ.get("HOST", "127.0.0.1")
-    if host != "127.0.0.1" and not (AUTH_ON or os.environ.get("APP_PASSWORD")): sys.exit("Refusing to listen beyond this computer without sign-in (SUPABASE_URL + SUPABASE_PUBLISHABLE_KEY) or APP_PASSWORD.")
-    print(f"Tempo on http://{host}:{port}  (sign-in: {'Supabase' if AUTH_ON else 'shared password' if os.environ.get('APP_PASSWORD') else 'off, local only'}; nothing is ever sent)")
+    if host != "127.0.0.1" and not (AUTH_ON or SHARED_ON or os.environ.get("APP_PASSWORD")): sys.exit("Refusing to listen beyond this computer without sign-in (SUPABASE_URL + SUPABASE_PUBLISHABLE_KEY) or APP_PASSWORD.")
+    print(f"Tempo on http://{host}:{port}  (sign-in: {'on' if AUTH_ON else 'shared password' if os.environ.get('APP_PASSWORD') else 'off, local only'})")
     HTTPServer((host, port), H).serve_forever()
