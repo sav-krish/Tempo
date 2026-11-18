@@ -1,134 +1,129 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Tempo: strategy and pitch</title>
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Tempo: final strategy, pitch and presentation</title>
 <style>
 @page{size:Letter;margin:0.6in 0.65in}
-:root{--ink:#1d2410;--ink2:#4a5340;--brand:#26330f;--mint:#ebfedc;--line:#dfe3d6;--warn:#8a5a00}
-*{box-sizing:border-box}body{font:10.5pt/1.5 Inter,"Helvetica Neue",Arial,sans-serif;color:var(--ink);margin:0}
-h1{font-size:30pt;line-height:1.05;margin:0 0 6px;letter-spacing:-.02em}h2{font-size:16pt;margin:26px 0 8px;padding-top:4px;border-top:2px solid var(--brand);break-after:avoid}
-h3{font-size:11.5pt;margin:16px 0 4px;break-after:avoid}p{margin:0 0 8px}ul,ol{margin:4px 0 10px;padding-left:18px}li{margin:3px 0}
-.cover{background:var(--brand);color:var(--mint);padding:34px 34px 28px;border-radius:14px;margin-bottom:18px}.cover p{color:#cfe3bf;margin:0}.k{font-size:9pt;letter-spacing:.12em;text-transform:uppercase;opacity:.75;margin-bottom:10px}
-table{width:100%;border-collapse:collapse;margin:6px 0 12px;font-size:9.5pt;break-inside:auto}th{text-align:left;background:#f2f5ec;font-weight:700}th,td{padding:7px 9px;border-bottom:1px solid var(--line);vertical-align:top}tr{break-inside:avoid}
+:root{--ink:#1d2410;--ink2:#4a5340;--brand:#26330f;--mint:#ebfedc;--line:#dfe3d6}
+*{box-sizing:border-box}body{font:10.3pt/1.5 Inter,"Helvetica Neue",Arial,sans-serif;color:var(--ink);margin:0}
+h1{font-size:29pt;line-height:1.05;margin:0 0 8px;letter-spacing:-.02em}h2{font-size:15.5pt;margin:24px 0 8px;padding-top:4px;border-top:2px solid var(--brand);break-after:avoid}
+h3{font-size:11.3pt;margin:14px 0 4px;break-after:avoid}p{margin:0 0 8px}ul,ol{margin:4px 0 10px;padding-left:18px}li{margin:3px 0}
+.cover{background:var(--brand);color:var(--mint);padding:32px 34px 26px;border-radius:14px;margin-bottom:16px}.cover p{color:#cfe3bf;margin:0}.k{font-size:9pt;letter-spacing:.12em;text-transform:uppercase;opacity:.75;margin-bottom:10px}
+.big{font-size:14pt;line-height:1.35;color:var(--mint)!important;margin:12px 0 0!important;font-weight:600}
+table{width:100%;border-collapse:collapse;margin:6px 0 12px;font-size:9.3pt}th{text-align:left;background:#f2f5ec;font-weight:700}th,td{padding:6px 8px;border-bottom:1px solid var(--line);vertical-align:top}tr{break-inside:avoid}
+.q{color:var(--ink2);font-style:italic}.t{color:#7a8569;font-size:8.5pt;font-style:normal}
 .say{background:var(--mint);border-left:4px solid var(--brand);padding:8px 12px;border-radius:6px;margin:6px 0 10px;font-style:italic}
 .grid{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin:8px 0 12px}.stat{border:1px solid var(--line);border-radius:10px;padding:10px 12px}.stat b{display:block;font-size:17pt;line-height:1.1}.stat span{font-size:8.5pt;color:var(--ink2)}
-.muted{color:var(--ink2)}.small{font-size:9pt}.note{border:1px dashed var(--line);border-radius:8px;padding:8px 12px;margin:8px 0;font-size:9.5pt;color:var(--ink2)}
-.flow{display:flex;gap:6px;align-items:stretch;margin:8px 0 12px}.flow div{flex:1;border:1px solid var(--line);border-radius:10px;padding:8px 10px;font-size:9pt}.flow div b{display:block;font-size:10pt}.flow .mid{background:var(--brand);color:var(--mint);border-color:var(--brand)}
-.pb{break-before:page}.two{display:grid;grid-template-columns:1fr 1fr;gap:18px}
+.muted{color:var(--ink2)}.small{font-size:9pt}.note{border:1px dashed var(--line);border-radius:8px;padding:8px 12px;margin:8px 0;font-size:9.3pt;color:var(--ink2)}
+.flow{display:flex;gap:6px;margin:8px 0 10px}.flow div{flex:1;border:1px solid var(--line);border-radius:10px;padding:8px 10px;font-size:9pt}.flow div b{display:block;font-size:10pt}.flow .mid{background:var(--brand);color:var(--mint);border-color:var(--brand)}
+.slide{border:1px solid var(--line);border-radius:10px;padding:9px 12px;margin:0 0 8px;break-inside:avoid}.slide b.n{display:inline-block;min-width:54px;color:var(--brand)}.slide .who{float:right;font-size:8.5pt;color:var(--ink2)}
+.pb{break-before:page}
 </style></head><body>
 
-<div class="cover"><div class="k">NOVA × Orchestra · team only, not for the site</div><h1>Tempo: strategy, pitch and talking points</h1>
-<p>Everything we took off the website so the site stays a tool for staff and vendors. Built from Orchestra's call notes. Use it for the 10-minute talk, the 60-second video and judge Q&amp;A.</p></div>
+<div class="cover"><div class="k">NOVA × Orchestra · final strategy, pitch and presentation · team only</div><h1>Tempo</h1>
+<p>The runtime between Zendesk and NetSuite that answers “where’s my payment?”, gets vendors ready to pay in one round, and keeps a person on every judgement call.</p>
+<p class="big">“Almost none of these emails need to be sent. They are the same 10 questions and the same 10 answers.” Ray, Orchestra. Tempo answers the 10, and hands people the edge cases.</p></div>
 
-<h2>1. What Orchestra told us</h2>
-<table><tr><th style="width:34%">What we heard</th><th>What it means for us</th></tr>
-<tr><td>A finance person reads each email, works out which vendor it is (often no invoice number in the subject), then looks up the answer.</td><td>The work is finding the record, not writing the reply. That is what Tempo automates.</td></tr>
-<tr><td>About 15 minutes per email, 100 to 200 a day, with spikes at month end and mid-month.</td><td>Roughly 600 to 1,000 staff hours a month. This is our Impact number, and it comes from them.</td></tr>
-<tr><td>Data lives in different systems: Zendesk has no records of its own, payment status is in NetSuite, and Celigo is the middleware being built now.</td><td>Tempo must sit in the middle and read both, not become a third system of record.</td></tr>
-<tr><td>Main problems: W-9s and volume. New vendors need documents (W-9, bank details, method of payment), with different rules by state and country, and AP keeps asking back and forth.</td><td>A checklist per vendor and one request for everything missing.</td></tr>
-<tr><td>Existing-vendor delays: the team is busy, someone is on vacation, it got missed.</td><td>Who-has-what routing, approver reminders, and threads with the approver in them.</td></tr>
-<tr><td>Vendors may see balance, last status and the date the NetSuite record was updated, and ask about a specific issue. Not their own details, and not who at Orchestra updated the record.</td><td>Exactly what the vendor page shows. Approver names never appear there.</td></tr>
-<tr><td>When the agent pulls the data, it should appear in the inbox of the person who emailed.</td><td>Replies go back on the same Zendesk ticket, so they land in the sender's own thread.</td></tr>
-<tr><td>People don't want forms. They want to email you or shoot you a Slack.</td><td>Email stays the front door. Slack gets <code>/tempo</code> and thread mirroring.</td></tr>
-<tr><td>Seniors hold fewer but more important tickets (escalation, judgement, diplomacy, huge clients). Juniors hold more, less important ones.</td><td>Routing keeps that split on purpose, and evens out the routine load.</td></tr>
-<tr><td>A good response is fast, accurate and helpful. It gives the exact info, and the next milestone if it doesn't settle the matter ("if you attach that doc, our team can move forward"). Always give people the chance to talk to a human.</td><td>Every reply: the verified fact, the next step, and a person on the other end.</td></tr>
-<tr><td>If information is verifiable, respond with the most verifiable information.</td><td>The rule for automatic answers: verified status only.</td></tr>
-<tr><td>Platform agnostic: tools and standards should move between platforms quickly.</td><td>Connectors are swappable, and middleware can push in the data pack's own format.</td></tr>
-<tr><td>Other risks: rising cyber incidents, and things slipping after business hours.</td><td>Fraud checks run first. Automatic answers cover the after-hours status questions.</td></tr>
+<h2>1. The pitch in three sentences</h2>
+<ol><li><b>The problem is plumbing, not people.</b> Zendesk has the conversation, NetSuite has the truth, and a person spends about 15 minutes per email carrying one to the other, 100 to 200 times a day.</li>
+<li><b>Tempo is that plumbing, with judgement built in.</b> It reads the email, finds the record, checks every fact, writes the answer, and sends it back into the sender’s own thread. It also fixes the causes: missing W-9s, held approvals and missed cut-offs.</li>
+<li><b>People stay on the last mile.</b> Only verified, low-risk answers go out by themselves. Everything else arrives with the facts pulled and assigned to the right person, and every reply asks “was this helpful?” so Orchestra can measure when to automate more.</li></ol>
+
+<h2>2. What Ray told us, and what Tempo does about it</h2>
+<table><tr><th style="width:41%">Ray, on the call</th><th>Tempo</th></tr>
+<tr><td class="q">“You’re searching that email or contact name and finding the entire NetSuite record… a lot of the time there’s not actually an invoice number.” <span class="t">02:09</span></td><td>Matches the sender to the vendor’s contacts and finds the invoice even when the number is messy or missing, then shows the record and a verdict.</td></tr>
+<tr><td class="q">“The average… is about 15 minutes, multiplied by 100, 200 tickets a day, with crazy spikes at month-end and mid-month.” <span class="t">05:06</span></td><td>Impact tab runs on those numbers: about 595 hours back a month (3.7 full-time people) at 150 a day.</td></tr>
+<tr><td class="q">“Zendesk has no records of its own… payment status exists in NetSuite… Celigo… figuring out the plumbing.” <span class="t">06:13</span></td><td>Connectors for Zendesk (incremental export, replies on the same ticket) and NetSuite (SuiteQL in, approvals written back), plus one push endpoint that Celigo or any middleware can call.</td></tr>
+<tr><td class="q">“Bonus points… if you can build plumbing that can effectively handle large files.” <span class="t">06:13</span></td><td>Vendor uploads up to 50 MB are streamed to disk in 1 MB chunks and hashed. Attachments go to Zendesk through its upload API, streamed. Tested at 20 MB and 3 MB.</td></tr>
+<tr><td class="q">“The exceptions I’m really interested in are when people request a document… a W-9, a PDF or CSV… people click download, drag and drop it onto Zendesk.” <span class="t">02:09</span></td><td>Remittance advice (PDF) and open-invoice lists (CSV) are built from the records and attached to the reply automatically. Vendors can also download them on their page.</td></tr>
+<tr><td class="q">“We need your W-9… then I also need your bank records… not really knowing what you need to get the payment out the door.” <span class="t">08:16</span></td><td>A ready-to-pay checklist per vendor, by country, state and payment method. One message asks for everything missing; vendors upload; AP accepts or sends back.</td></tr>
+<tr><td class="q">“Pennsylvania and Ohio have radically different compliance laws.” <span class="t">10:07</span></td><td>Jurisdiction rules live in one editable file (<code>documents.json</code>), so Legal’s answer is written down once and applied to every vendor in that place.</td></tr>
+<tr><td class="q">“Balance and last status… that the record was updated, and the date… not who on our team… specific issue, not aggregate.” <span class="t">12:23</span></td><td>Vendor page: balance still to be paid, status, record-updated date, and Ask about this invoice. No staff names, no bank details, no lifetime totals.</td></tr>
+<tr><td class="q">“I would want it to appear in the inbox of the person who was emailing us about it.” <span class="t">15:16</span></td><td>Replies are posted on the same Zendesk ticket, so they land in the sender’s own thread. Email works when Zendesk isn’t connected.</td></tr>
+<tr><td class="q">“People don’t want to use that form. They want to email you or shoot you a Slack… sometimes it’s a text message or a phone call.” <span class="t">17:01, 18:21</span></td><td>No form. Email stays the front door. Slack gets <code>/tempo INV-…</code>, and vendors can opt in to texts and text an invoice number back. Every text that isn’t a status check becomes a ticket.</td></tr>
+<tr><td class="q">“W-9 and bank information exchange, mostly because of volume… edge cases, ambiguity, mismatched records… take the most time acutely.” <span class="t">24:44</span></td><td>Routine volume is automated. Edge cases arrive pre-investigated (“records disagree”, “paid but not received”) and go to a senior.</td></tr>
+<tr><td class="q">“If it’s from a no-reply address, we’ll immediately close that… we’re piloting decision models as our filter.” <span class="t">26:12</span></td><td>No-reply mail, automated notices, AR and HR mail are recognised and sorted out of the queue. In the sample, Tempo handles 18 of 100 with no person.</td></tr>
+<tr><td class="q">“Seniors have fewer, higher-complexity tickets… judgement, diplomacy, a really huge client.” <span class="t">30:27</span></td><td>Routing keeps that on purpose: fraud, threats, an executive copied and missing payments go to a senior; routine emails are split evenly. Sample: CFO 18, each specialist 32, Tempo 18.</td></tr>
+<tr><td class="q">“Incentives… if you could model that on time to close.” <span class="t">32:34</span></td><td>Each approver sees their time to approve next to the team’s, plus the payment cut-off they’re racing.</td></tr>
+<tr><td class="q">“Increasing risk of incursion and cybersecurity incidents… every way a human can mess it up, they will.” <span class="t">32:34</span></td><td>Bank-change emails are stopped and never answered automatically. There’s an activity log of every sign-in, approval, reply and change, and signed webhooks for Slack and Twilio.</td></tr>
+<tr><td class="q">“Time-zone differences… Friday end of day is too late… holidays really disrupt.” <span class="t">36:02, 48:34</span></td><td>Approvers see the next payment run and the exact approve-by time in Central, and bank holidays (Thanksgiving next week). The daily reminder carries it too.</td></tr>
+<tr><td class="q">“A complementary relationship between scripts and AI… AI as a verification tool.” <span class="t">36:02</span></td><td>Code decides from the records, AI writes the words, and a checker throws out any reply that changes a date, number or reference.</td></tr>
+<tr><td class="q">“Fast, accurate and helpful… ‘if you can attach XYZ here, the team will move forward’… give people the option to speak to a human… a quick yes/no toggle.” <span class="t">42:51</span></td><td>Every reply ends with “Was this helpful? Yes / No” and the way to a person. A “No” note becomes a ticket for a person. Automatic replies say they’re automatic.</td></tr>
+<tr><td class="q">“If verifiable, give the most verifiable answer and open a new ticket routed to a person.” <span class="t">45:03</span></td><td>Verified facts go out; anything unverifiable becomes a holding reply plus a note for a named person, never a guessed date.</td></tr>
+<tr><td class="q">“Someone’s on vacation… it got missed… person A asks person B on Slack and B never gets back.” <span class="t">48:34, 50:15</span></td><td>Threads: one conversation per invoice, with the approver in it, a pop-up when someone replies, and “Waiting on Ben · 2 days” until they answer. Approver reminders run daily.</td></tr>
+<tr><td class="q">“A contract management platform and a CRM… people escalate to Travis.” <span class="t">50:15</span></td><td>Contract records from any system come in through the same push endpoint and show in the ready-to-pay checklist (“Contract signed · from Ironclad”).</td></tr>
+<tr><td class="q">“If there’s one system that has all the data, it’s Slack… reconciling plain-language records… proposing them as updates to systems of record.” <span class="t">55:26</span></td><td>When a thread or a Slack note mentions a fact the record lacks (a PO number), Tempo proposes the update; Finance clicks once and it’s written to NetSuite.</td></tr>
+<tr><td class="q">“AI portability… platform agnostic… we wouldn’t want something built within one AI harness.” <span class="t">58:27</span></td><td>Rules live in plain JSON files. Gemini by default, or any OpenAI-compatible model through three settings. Connectors are swappable, and it runs as a plain Python service.</td></tr>
+<tr><td class="q">“Maybe I’m building a runtime in that middleware… it’s mostly about what the system outputs.” <span class="t">01:01:38</span></td><td>That is exactly what Tempo is: a runtime that sits in the middle, reads every system and outputs answers, approvals and record updates.</td></tr>
 </table>
 
-<h2>2. Each pain point, Tempo's answer, and what to say</h2>
-<h3>“So many of the same emails” (volume)</h3>
-<p>Tempo reads each email, finds the vendor and invoice even when the number is messy or missing, checks NetSuite, and writes the reply. In the 100-email sample, 55 get a ready reply, 18 need no reply, 10 go to an approver, and 17 need a person.</p>
-<div class="say">“Most of your AP inbox is the same question. At 15 minutes each, 150 a day is close to 800 hours a month. Tempo answers the routine ones from NetSuite in seconds, so your team only touches the ones that need judgement.”</div>
-<h3>Data split across Zendesk, NetSuite and the middleware</h3>
-<p>Connections tab: Zendesk and NetSuite are read every few minutes; Celigo or any other tool can push records to one endpoint. Tempo keeps no records of its own.</p>
-<div class="say">“You told us Zendesk has no records and NetSuite has no conversations. Tempo is the runtime in between: it reads both, decides, and writes back to both. If you change a tool next year, you change one connector, not the workflow. That's what platform-agnostic means to us.”</div>
-<h3>The answer should land in the sender's inbox</h3>
-<p>Approve and send posts the reply on the same Zendesk ticket, so Zendesk emails it in the sender's own thread. Optional: verified status questions are answered automatically, as they arrive.</p>
-<div class="say">“Your vendors don't want a portal or a form. They emailed you, so the answer goes back to their inbox, in the same thread. The portal is there for vendors who'd rather check for themselves.”</div>
-<h3>W-9s and the document back-and-forth</h3>
-<p>Each vendor gets a checklist from where they're based and how they're paid: W-9 for US vendors, W-8BEN-E abroad, a bank letter for ACH or wire, a VAT number in the EU, Form 590 in California. One message asks for everything missing; vendors upload on their page (up to 50 MB, streamed), and AP accepts or sends back. A W-9 attached to an email is filed automatically.</p>
-<div class="say">“The slowest part isn't approval, it's not knowing what's missing. Tempo knows the full list for each vendor and asks once: ‘If you attach these, our team can move forward.’ One round instead of four.”</div>
-<h3>“Someone's on vacation, it got missed” (existing-vendor delays)</h3>
-<p>295 invoices are waiting for approval ($2.65M), 88 already past due, median wait 22 days, and 63% held by five approvers. Approvers get a daily list and approve in one click; the vendor sees it move straight away. Threads put AP and the approver in the same conversation about the same invoice.</p>
-<div class="say">“The email is a symptom. The cause is an invoice sitting with an approver. Tempo shows who has what, reminds them daily, and lets them approve from one list. And when AP needs to ask ‘why is this held?’, the thread already has the facts and the approver in it.”</div>
-<h3>Uneven workload (5 of 10 people hold 63% of tickets)</h3>
-<p>Routing: fraud, threats, an executive copied and missing payments go to a senior; routine emails are shared evenly; no-reply mail sits with Tempo. In the sample: the CFO has 18, each AP specialist has 32, and Tempo has 18.</p>
-<div class="say">“You told us that split isn't a flaw: seniors carry the hard ones. We kept that, and took the routine volume off the juniors.”</div>
-<h3>Slack, not forms</h3>
-<div class="say">“Type <code>/tempo INV-95020</code> in Slack and you get where it stands and who it's waiting on. A note added with <code>/tempo note</code> lands in that invoice's thread in Tempo, so nothing is lost in a DM.”</div>
-<h3>Fraud and after-hours risk</h3>
-<div class="say">“A bank-change request is the most expensive email you can get wrong. Tempo stops it, quotes the exact sentence, and it is never answered automatically, at any hour.”</div>
+<h2>3. Our recommendation (Ray asked for one)</h2>
+<p class="q">“If the recommendation is a pipeline with a human in the loop at the last mile for this reason, I’d love to hear that. If you believe the system is 99.5% accurate and can be fully automated, I’d love to hear that too.” <span class="t">15:16</span></p>
+<p><b>Our answer: both, by category, and let the data move the line.</b></p>
+<table><tr><th style="width:22%">Category</th><th style="width:22%">Who sends</th><th>Why</th></tr>
+<tr><td>Status: paid, sent, scheduled, approved</td><td>Tempo, automatically (once switched on)</td><td>Every fact is verifiable in NetSuite, the checker proves it, the sender is a known contact, and nothing is flagged. 30 of the 100 sample emails qualify.</td></tr>
+<tr><td>Status: waiting for approval</td><td>Approver, nudged</td><td>There is no date to give. The fix is the approval, so Tempo pushes the approver and tells the vendor honestly.</td></tr>
+<tr><td>Documents: W-9, bank letter</td><td>AP, one click</td><td>The request is drafted; a person checks the files that come back.</td></tr>
+<tr><td>Fraud, threats, executives, missing money, conflicting records</td><td>A senior, always</td><td>Judgement and diplomacy. Never automatic, at any hour.</td></tr></table>
+<p><b>How the line moves:</b> each reply carries a helpful yes/no, and every edit or rejection is logged. When a category shows a high helpful rate and near-zero edits over a month, switch it to automatic in the rules file. That turns “is it 99.5% accurate?” into a number Orchestra measures, not a promise we make.</p>
 
-<h2>3. How it works (the middle piece)</h2>
-<div class="flow"><div><b>Zendesk</b>emails in, replies out on the same ticket</div><div class="mid"><b>Tempo</b>reads, decides, checks every fact, routes, and drafts or answers</div><div><b>NetSuite</b>bills, approvals, payments, runs; approvals written back</div></div>
-<div class="flow"><div><b>Celigo / any middleware</b>pushes records to /api/sync/push</div><div><b>Slack</b>/tempo lookups, thread mirroring</div><div><b>Email</b>fallback when Zendesk isn't connected</div></div>
-<ul>
-<li><b>Code decides, AI writes.</b> Rules look up the records and make the call. Gemini reads the email and words the reply, and its reply is used only if every date, number and reference matches the records.</li>
-<li><b>Nothing invented.</b> A fact checker blocks any date, amount, reference or bank wording that isn't in the records, including in a person's own edit.</li>
-<li><b>Same data shapes as the case pack.</b> Live Zendesk tickets and NetSuite rows are converted into the pack's format, so every rule, test and page works unchanged on live data.</li>
-<li><b>Roll-out in three steps:</b> (1) shadow: Tempo drafts and people send; (2) assisted: approve and send in one click, with routing on; (3) automatic: switch on automatic answers for verified status questions only.</li>
-</ul>
+<h3>The intelligence-first version of AP (Ray’s philosophical question)</h3>
+<ul><li><b>Records first, conversation second.</b> The answer exists before the question: vendors see status, get texts and download proofs, so the email is never written.</li>
+<li><b>Small, focused models for the job; a stronger model for the audit.</b> A fast model reads each email and writes words. Scripts make decisions. A stronger model can review the week’s edits, “not helpful” notes and record disagreements, and propose rule changes for a person to approve.</li>
+<li><b>Informal channels feed the system of record.</b> Threads and Slack are where facts appear first. Tempo proposes them as record updates instead of letting them die in a DM.</li></ul>
 
-<h2>4. The safety story (was on the site)</h2>
-<div class="grid"><div class="stat"><b>100%</b><span>correct on the 100 practice emails (answer key)</span></div><div class="stat"><b>100%</b><span>correct and safe on 26 tricky emails we wrote to break it</span></div><div class="stat"><b>100%</b><span>correct on 392 generated emails</span></div><div class="stat"><b>9 / 9</b><span>safeguard tests pass</span></div></div>
-<ol>
-<li>Fraud checks run first: bank changes, look-alike addresses and sign-in links go to a person.</li>
-<li>Facts come only from the records. If there is no scheduled run, there is no date: the reply says so.</li>
-<li>A checker blocks invented dates, amounts and bank wording, in AI drafts and human edits alike.</li>
-<li>An AI flag counts only if it quotes the exact words from the email; the AI cannot clear a fraud flag the rules raised.</li>
-<li>A rewrite is thrown away if one date, number or reference changes.</li>
-<li>Automatic answers only for verified status, from a contact on file, with nothing flagged. Everything else waits for a person.</li>
-</ol>
-<div class="note"><b>Honest limits, say them before a judge does:</b> these are our tests on sample data, so 100% is not a promise on real mail. The Zendesk and NetSuite connectors are built and tested against stand-in servers that behave like the real APIs, not against Orchestra's accounts, and NetSuite custom field names (payment release fields, the payment-run record) must be confirmed during setup. Uploaded documents and threads live on the server's disk, so a free Render instance resets them on restart: production needs a persistent disk or a database.</div>
+<h2>4. How it fits (the middle piece)</h2>
+<div class="flow"><div><b>Front doors</b>Email (Zendesk), Slack, text, vendor page</div><div class="mid"><b>Tempo runtime</b>reads · decides with rules · checks every fact · routes · writes the reply · proposes record updates</div><div><b>Systems of record</b>NetSuite (in and written back), contracts and CRM through the middleware</div></div>
+<ul class="small"><li><b>Platform-agnostic:</b> rules in <code>rules.json</code> and <code>documents.json</code>, any AI model, and connectors that can be replaced. Works with Celigo, n8n or Zapier as the pipe.</li>
+<li><b>The data lake Ray wants:</b> because every system lands in one shape inside Tempo, “this plus that plus that” is one query, not an afternoon of API setup.</li>
+<li><b>Data security:</b> Supabase sign-in, role-based access checked on every request, vendor views limited to active items, signed webhooks, secrets never shown again, and an activity log.</li></ul>
 
-<h2>5. Impact (the numbers, and where they come from)</h2>
-<table><tr><th>Input</th><th>Value</th><th>Source</th></tr>
-<tr><td>Payment emails a day</td><td>150 (range 100 to 200)</td><td>Orchestra, on the call</td></tr>
-<tr><td>Minutes each today</td><td>15</td><td>Orchestra, on the call</td></tr>
-<tr><td>Working days a month</td><td>21</td><td>Assumption</td></tr>
-<tr><td>How the emails split</td><td>18% no reply, 55% checked reply, 10% approver note, 17% need a person</td><td>Tempo's own sort of the 100 practice emails</td></tr>
-<tr><td>Minutes to check a Tempo reply / forward an approver note</td><td>1.5 / 3</td><td>Assumption, editable on the Impact tab</td></tr></table>
-<div class="grid"><div class="stat"><b>3,150</b><span>payment emails a month</span></div><div class="stat"><b>788 h</b><span>they take today</span></div><div class="stat"><b>595 h</b><span>back each month</span></div><div class="stat"><b>3.7</b><span>full-time people freed up</span></div></div>
-<p class="small muted">Say it as a range: at 100 a day it's about 400 hours back; at 200, about 790. Automatic answers would add more (30 of the 100 practice emails qualify), but we don't count them because the switch starts off.</p>
+<h2 class="pb">5. The presentation: 10 minutes, 12 slides</h2>
+<p class="small muted">Four speakers: A (business and problem), B (product and demo), C (technical), D (impact and close). Live demo from the hosted site; the video is the backup if the network fails.</p>
+<div class="slide"><b class="n">0:00</b> <b>1. Cold open: one email</b><span class="who">A</span><br>On screen: a real-looking “where’s my payment?” email with no invoice number. Say: “Ray told us this takes 15 minutes, up to 200 times a day. Here are the five systems you open to answer it.” Click through the manual path in 20 seconds.</div>
+<div class="slide"><b class="n">0:45</b> <b>2. What we heard</b><span class="who">A</span><br>Four quotes from Ray, one line each: same 10 questions; Zendesk has no records; W-9 back-and-forth; “appear in the inbox of the person who emailed.” Say: “We built to his words, not to our guesses.”</div>
+<div class="slide"><b class="n">1:30</b> <b>3. The real problem</b><span class="who">A</span><br>295 invoices waiting for approval, $2.65M, 88 past due, 63% with five approvers, and missing documents. Say: “The email is a symptom. The causes are a held invoice and a missing W-9.”</div>
+<div class="slide"><b class="n">2:15</b> <b>4. Tempo is the runtime in the middle</b><span class="who">C</span><br>The three-box diagram. Say: “Ray said maybe he’s building a runtime in that middleware. This is it: it reads Zendesk, NetSuite and the rest, decides, and writes back.”</div>
+<div class="slide"><b class="n">3:00</b> <b>5. Demo: the email answered</b><span class="who">B</span><br>Sign in (Mozart plays). New ticket, classified in under a second, verdict, proof, Approve and send: “Posted to the Zendesk ticket, in the sender’s thread.” Then a remittance request: the PDF is attached.</div>
+<div class="slide"><b class="n">4:15</b> <b>6. Demo: the W-9 problem</b><span class="who">B</span><br>“We’re a new vendor, what do you need?” The reply lists exactly what’s missing. Vendor page: upload with progress bar; AP accepts. Contract check from the contract system.</div>
+<div class="slide"><b class="n">5:15</b> <b>7. Demo: the held invoice</b><span class="who">B</span><br>Discuss with the team: the thread opens with the facts and the approver. Second laptop: the approver gets the pop-up, replies “waiting on PO 45120,” and Tempo offers to add it to NetSuite. The approver approves, and the vendor gets a text.</div>
+<div class="slide"><b class="n">6:15</b> <b>8. Vendors stop asking</b><span class="who">B</span><br>The vendor page (balance, status, record date, Ask about this invoice) and a phone texting “INV-…” and getting the answer. Say: “Exactly what Ray said is OK to show, and nothing more.”</div>
+<div class="slide"><b class="n">7:00</b> <b>9. Safety and the human</b><span class="who">C</span><br>Code decides, AI writes, the checker blocks invented facts, and fraud goes to a person. Our recommendation table: automatic only for verified status. “Was this helpful?” turns accuracy into a measured number.</div>
+<div class="slide"><b class="n">7:45</b> <b>10. Impact</b><span class="who">D</span><br>3,150 emails a month, 788 hours today, 595 hours back, 3.7 people. Range: 400 to 790 hours. Plus fewer late fees from cut-off reminders.</div>
+<div class="slide"><b class="n">8:30</b> <b>11. Roll-out</b><span class="who">D</span><br>Weeks 1–2 shadow (Tempo drafts, people send). Weeks 3–6 assisted (one-click send, routing, vendor page). Week 7 on: automatic for verified status, widened category by category as the feedback shows it’s earned. The ask: Zendesk and NetSuite sandbox access, the payment-run field names, and the tag list.</div>
+<div class="slide"><b class="n">9:15</b> <b>12. Close</b><span class="who">D</span><br>“Fast, accurate, helpful, and always a person on the other end. That’s Ray’s definition of a good reply, and it’s how Tempo works.” End on the Tempo wordmark with Mozart.</div>
 
-<h2 class="pb">6. The 10-minute talk</h2>
-<table><tr><th style="width:9%">Min</th><th style="width:27%">Slide</th><th>What to say</th></tr>
-<tr><td>0:00</td><td>The 15-minute email</td><td>Open with their own number: 15 minutes, 100 to 200 times a day. Show one real “where's my payment?” email and the five lookups it takes today.</td></tr>
-<tr><td>1:00</td><td>Why it happens</td><td>295 invoices stuck in approval, 63% with five people. The email is a symptom of a held invoice and a missing document.</td></tr>
-<tr><td>2:00</td><td>Tempo is the middle piece</td><td>The diagram: Zendesk in, NetSuite records, Tempo in between, answers back in the sender's thread. Platform-agnostic by design.</td></tr>
-<tr><td>3:00</td><td>Demo 1: an email answered</td><td>New ticket, classified in under a second, verdict, reply, proof, Approve and send, and it lands in the sender's thread.</td></tr>
-<tr><td>4:30</td><td>Demo 2: the W-9 problem</td><td>A new vendor asks what's needed. Tempo replies with exactly what's missing. The vendor uploads, and AP accepts.</td></tr>
-<tr><td>5:30</td><td>Demo 3: the held invoice</td><td>Discuss with the team: the thread opens with the facts and the approver; the approver approves; the vendor's page moves to Approved.</td></tr>
-<tr><td>6:30</td><td>Who has what</td><td>Seniors get escalations, routine work is split evenly, and Tempo takes the no-reply mail. Slack <code>/tempo</code>.</td></tr>
-<tr><td>7:15</td><td>Safety</td><td>Code decides, AI writes, facts are checked, fraud goes first, automatic answers for verified status only.</td></tr>
-<tr><td>8:00</td><td>Impact</td><td>595 hours a month (3.7 people) at their own numbers, with the range.</td></tr>
-<tr><td>8:45</td><td>Roll-out and the ask</td><td>Shadow, then assisted, then automatic. What we need: Zendesk and NetSuite API access, and the payment-run field names.</td></tr>
-<tr><td>9:30</td><td>Close</td><td>“Fast, accurate, helpful, and always a person on the other end.” That's their own definition of a good reply.</td></tr></table>
+<h2>6. The 60-second video</h2>
+<ol class="small"><li><b>0–6 s</b> Sign in as Ulla: close-up of Mozart’s bow on the strings, pull back, “Welcome back, Ulla.”</li>
+<li><b>6–16 s</b> Inbox with “Who has what.” Open an email: verdict, proof, Gemini reply. Approve and send: “in the sender’s thread.”</li>
+<li><b>16–24 s</b> Remittance request: the PDF is attached.</li>
+<li><b>24–34 s</b> New-vendor email: the missing-documents reply. Vendor page: upload the W-9 with the progress bar.</li>
+<li><b>34–44 s</b> Thread pop-up on the approver’s screen; “PO 45120” becomes Update the record. The approver approves with the cut-off banner showing.</li>
+<li><b>44–52 s</b> A phone texting an invoice number and getting the status.</li>
+<li><b>52–60 s</b> Impact: 595 hours a month. Connections: Zendesk, NetSuite, Slack, texts. Tempo wordmark.</li></ol>
 
-<h2>7. The 60-second video</h2>
-<ol class="small">
-<li><b>0–5 s</b> Sign in as Ulla. The strings pluck and the workspace opens.</li>
-<li><b>5–15 s</b> Inbox: “Who has what” strip. Open a Ready-to-send email: verdict, proof, Gemini reply.</li>
-<li><b>15–22 s</b> Approve and send: “Posted to the Zendesk ticket, in the sender's thread.”</li>
-<li><b>22–32 s</b> New ticket: paste “we're a new vendor, what paperwork do you need?” The reply lists the missing W-9 and bank letter, with the Documents card beside it.</li>
-<li><b>32–40 s</b> Vendor page: upload the W-9 and watch the progress bar. Back in Tempo: Accept.</li>
-<li><b>40–48 s</b> On a held invoice, press Discuss with the team: the thread opens with the facts and the approver; then <code>/tempo INV-…</code> in Slack.</li>
-<li><b>48–55 s</b> Impact tab: 595 hours back a month.</li>
-<li><b>55–60 s</b> Connections: “Zendesk and NetSuite, live.” End on the Tempo wordmark.</li></ol>
+<h2 class="pb">7. Numbers and where they come from</h2>
+<div class="grid"><div class="stat"><b>595 h</b><span>back each month at 150 emails a day (range 400 to 790)</span></div><div class="stat"><b>3.7</b><span>full-time people freed up</span></div><div class="stat"><b>100%</b><span>correct and safe on the 100 practice emails</span></div><div class="stat"><b>30 / 100</b><span>emails Tempo could answer by itself</span></div></div>
+<table><tr><th>Number</th><th>Source</th></tr>
+<tr><td>15 minutes, 100 to 200 a day</td><td>Ray, on the call (05:06)</td></tr>
+<tr><td>18 no reply, 55 checked reply, 10 to an approver, 17 need a person</td><td>Tempo’s own sort of the 100 practice emails</td></tr>
+<tr><td>295 waiting, $2.65M, 88 past due, 63% with five approvers, median 22 days</td><td>The case data</td></tr>
+<tr><td>1.5 minutes to check a reply, 3 to forward an approver note, 21 working days</td><td>Our assumptions, editable on the Impact tab</td></tr>
+<tr><td>100% on 26 tricky emails and 392 generated emails; 9 of 9 safeguards</td><td>Our test suite</td></tr></table>
+<div class="note"><b>Say these limits before a judge does:</b> our tests are on sample data, so 100% isn’t a promise on real mail. The Zendesk, NetSuite, Slack and Twilio connections are built to the real APIs and tested against stand-in servers, not Orchestra’s accounts. NetSuite custom field names (payment release, payment runs) are confirmed at setup. Jurisdiction rules beyond the examples need Legal’s input. On the free hosting plan, uploads, threads and saved settings reset on restart; production needs a persistent disk or database. The shared demo password must be switched off for real data.</div>
 
 <h2>8. Questions judges will ask</h2>
-<table><tr><th style="width:36%">Question</th><th>Answer</th></tr>
-<tr><td>Does it send anything without a person?</td><td>Only if Finance switches it on, and only for verified status questions from a known contact with nothing flagged. Everything else waits for a person.</td></tr>
-<tr><td>What if the AI is wrong?</td><td>The AI doesn't decide; the records do. Its wording is thrown away if a single fact differs, and the standard wording, built from the records, is used instead.</td></tr>
-<tr><td>Is this really connected to Zendesk and NetSuite?</td><td>The connectors are built to their real APIs (Zendesk incremental export and ticket comments; NetSuite SuiteQL and REST record writes) and tested against stand-in servers. Going live needs their API credentials and the payment-run field names.</td></tr>
-<tr><td>Why not just use Zendesk macros?</td><td>A macro can't read NetSuite, can't tell a bank-change email from a status question, and can't check that a date is real.</td></tr>
-<tr><td>What about Celigo?</td><td>Tempo doesn't compete with it. Celigo can push records straight to Tempo's endpoint, in the same format as the case data.</td></tr>
-<tr><td>How do vendors sign in?</td><td>For the demo, any email on file with the password Tempo. In production: a one-time email link or SSO, whichever Orchestra prefers. The shared password is switched off with one setting.</td></tr>
-<tr><td>Incentives?</td><td>Yes, if they're tied to time-to-close, not ticket count. Counting tickets rewards cherry-picking the easy ones, and the routing already gives seniors fewer, harder ones on purpose.</td></tr>
-<tr><td>What happens to the 17% that need a person?</td><td>They arrive with the facts already pulled, assigned to the right person, with a thread ready if they need the approver.</td></tr></table>
+<table><tr><th style="width:34%">Question</th><th>Answer</th></tr>
+<tr><td>Does anything go out without a person?</td><td>Only verified status answers, only if Finance switches it on. They say they’re automatic and offer a person. Everything else waits.</td></tr>
+<tr><td>What if the AI is wrong?</td><td>The AI doesn’t decide; the records do. If its wording changes one fact, it’s thrown away and the record-built wording is used.</td></tr>
+<tr><td>Is it really connected?</td><td>Built to Zendesk’s and NetSuite’s real APIs, tested against stand-ins. Going live is three settings each, with step-by-step guides on the Connections tab.</td></tr>
+<tr><td>Why not Zendesk macros or a form?</td><td>A macro can’t read NetSuite or spot fraud, and Ray told us nobody uses the form. Tempo meets people in email, Slack and text.</td></tr>
+<tr><td>How does it handle large files?</td><td>Streamed in 1 MB chunks, both in (vendor uploads up to 50 MB) and out (Zendesk upload API). Never held in memory.</td></tr>
+<tr><td>Is it locked to one AI vendor?</td><td>No. Gemini by default, any OpenAI-compatible model with three settings, and the rules are plain files.</td></tr>
+<tr><td>What would you build next?</td><td>A weekly audit with a stronger model over edits and “not helpful” notes; more record updates from Slack channels; AR-side status replies.</td></tr>
+<tr><td>Incentives?</td><td>Tie them to time to close, which Tempo already shows each approver, not ticket counts.</td></tr></table>
 
 <h2>9. Before Thursday</h2>
-<ul><li>Everyone signs in with their email on file and the password <b>Tempo</b>.</li><li>On Render: set <code>SECRET</code> (keeps people signed in). For the Slack demo, connect Slack from the Connections tab (How to connect walks through it).</li><li>For the threads demo, sign in as Ulla in one window and as an approver in another: a reply pops up on the other screen within seconds.</li>
-<li>For the video, switch on automatic answers only if you want to show it; switch it off again after.</li>
-<li>Ask at Q&amp;A: Zendesk API access for a sandbox, NetSuite sandbox and token-based auth, and the payment-run record's field names.</li>
-<li>Run all six test files; each should end with ALL PASS.</li></ul>
+<ul><li>Everyone signs in with their email on file and the password <b>Tempo</b>.</li>
+<li>Thursday’s tickets: New ticket, Upload a ticket file. Check the inbox counts, then rehearse the demo on two of them.</li>
+<li>Put Orchestra’s Mozart artwork at <code>webapp/brand/mozart.png</code> so the button uses the real picture.</li>
+<li>Optional for the demo: connect Slack and Twilio from the Connections tab (guides included); otherwise texts show on the vendor page.</li>
+<li>Run all eight test files; each should end with ALL PASS. Record the video as the backup.</li></ul>
 </body></html>
