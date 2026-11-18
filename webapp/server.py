@@ -336,15 +336,21 @@ def email_out(to, subject, text):
         return f"The email could not be sent ({type(e).__name__}); it was delivered inside Tempo only."
 
 
+def footer(d):
+    """Added when a reply goes out, after it was approved and fact-checked: whether it was automatic, a yes/no feedback link, and the way to a person."""
+    return ("\n\n--\n" + ("This reply was sent automatically from our payment records.\n" if d.get("auto") else "")
+            + f"Was this helpful? Yes: {A.SITE}/f/{d['id']}/y   No: {A.SITE}/f/{d['id']}/n\nTo talk to a person, just reply to this email.")
+
+
 def deliver(d):
     """Put the reply where the sender will see it. An email that came in through Zendesk is answered on that same Zendesk
     ticket, so it lands in the sender's inbox in the thread they started. Anything else goes out by email when mail is set up.
     The vendor also always sees it under Messages on their Tempo page."""
-    t = TK.get(d.get("ticket_id"))
+    t = TK.get(d.get("ticket_id")); text = d["text"] + footer(d)
     if t and t.get("_source") == "zendesk" and ZD.on:
-        try: return ZD.reply(t["id"], d["text"])
-        except Exception as e: return f"Zendesk did not take the reply ({type(e).__name__}); " + email_out(d["to"], d["subject"], d["text"])
-    return email_out(d["to"], d["subject"], d["text"])
+        try: return ZD.reply(t["id"], text)
+        except Exception as e: return f"Zendesk did not take the reply ({type(e).__name__}); " + email_out(d["to"], d["subject"], text)
+    return email_out(d["to"], d["subject"], text)
 
 
 def send_message(mid, who):
@@ -356,6 +362,31 @@ def send_message(mid, who):
     if d.get("vendor") and text_vendor(d["vendor"], f"Orchestra AP replied to you: \"{d['subject'][:60]}\". It is in your email and at {A.SITE}/vendor", "reply"): d["delivery"] += " The vendor was also texted."
     save_outbox()
     return {"ok": True, **d}
+
+
+def feedback(mid, vote, note=None):
+    """The yes/no link at the bottom of a reply. A 'no' with a note becomes a ticket for a person."""
+    d = next((x for x in APPROVED_REPLIES if x["id"] == mid and x.get("sent_at")), None)
+    if not d: return None
+    if vote in ("y", "n") and not d.get("feedback"): d.update({"feedback": vote, "feedback_at": _now()}); save_outbox()
+    if note and not d.get("feedback_note"):
+        d["feedback_note"] = note[:2000]; save_outbox()
+        r = intake({"sender": d["to"], "subject": "Not helpful: " + d["subject"][:150], "body": f"They said our reply did not help. What they need: {note[:2000]}"})
+        if r.get("ok"):
+            _, staff = team(); fixed = _load(OWNER_FILE, {}); fixed[str(r["items"][0]["id"])] = staff[0]["email"] if staff else ""
+            os.makedirs(A.STATE_DIR, exist_ok=True); json.dump(fixed, open(OWNER_FILE, "w")); _memo.pop("owners", None)
+    return d
+
+
+def feedback_page(d, vote, sent=False):
+    head = '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Thank you · Orchestra</title><link rel="stylesheet" href="/theme.css"><link rel="stylesheet" href="/app.css"></head><body><main style="max-width:560px;padding-top:72px;text-align:center">'
+    esc = lambda x: (x or "").replace("&", "&amp;").replace("<", "&lt;")
+    if not d: body = "<h1>That link has expired</h1><p class='sub'>Reply to our email and a person will help.</p>"
+    elif vote == "y": body = "<h1>Thank you</h1><p class='sub'>Glad it helped. You can check every invoice any time on <a class='lnk' href='/vendor'>your Tempo page</a>.</p>"
+    elif sent: body = "<h1>Thank you</h1><p class='sub'>A person on our team has your note and will reply by email.</p>"
+    else: body = (f"<h1>Sorry it did not help</h1><p class='sub'>Tell us what you needed about “{esc(d['subject'])}” and a person will reply.</p>"
+                  f"<form method='post' class='card' style='text-align:left'><textarea name='note' required style='min-height:130px' aria-label='What you needed'></textarea><button class='btn' style='margin-top:12px'>Send to a person</button></form>")
+    return (head + body + "</main></body></html>").encode()
 
 
 def vendor_messages(vid):
@@ -1400,11 +1431,13 @@ def vendor_prefs(body, who=None):
 def automations():
     d, demo = memo("digests", lambda: A.approver_digests(P)), memo("demo", lambda: A.demo_events(P))
     return {"reminders": [{k: g[k] for k in ("approver", "email", "count", "past_due", "subject", "text")} for g in d], "demo": demo, "signups": sum(1 for v in A.load_prefs().values() if v), "site": A.SITE, "live": LIVE_OUTBOX[:20], "replies": list(reversed(APPROVED_REPLIES))[:40], "mail": MAIL_ON,
+            "feedback": {"yes": sum(1 for x in APPROVED_REPLIES if x.get("feedback") == "y"), "no": sum(1 for x in APPROVED_REPLIES if x.get("feedback") == "n"),
+                         "notes": [{"subject": x["subject"], "note": x["feedback_note"], "at": x.get("feedback_at")} for x in reversed(APPROVED_REPLIES) if x.get("feedback_note")][:10]},
             "settings": settings(), "auto_eligible": sum(1 for t in P.tickets if auto_ok(t["id"])), "inbox": len(P.tickets), "zendesk": ZD.on}
 
 
 VENDOR_OK = re.compile(r"^/($|vendor$|favicon\.ico$|art\.js$|app\.css$|theme\.css$|brand/|fonts/|api/vendor/)")
-PUBLIC = re.compile(r"^/($|login$|favicon\.ico$|art\.js$|app\.css$|theme\.css$|brand/|fonts/|api/login$|api/logout$|api/me$|api/sync/push$|api/slack/command$|api/sms/inbound$)")
+PUBLIC = re.compile(r"^/($|login$|favicon\.ico$|art\.js$|app\.css$|theme\.css$|brand/|fonts/|api/login$|api/logout$|api/me$|api/sync/push$|api/slack/command$|api/sms/inbound$|f/[0-9a-f]{12}/[yn]$)")
 EMPLOYEE_OK = re.compile(r"^/(team$|api/threads(/new|/post|/[0-9a-f]+)?$|api/my$|api/my/approve$|api/my/tickets$|api/my/invoice/[^/]+$|api/ticket/\d+$|api/ai_assist$|api/help$|api/status$)")
 PAGES = {"/": "landing.html", "/team": "index.html", "/vendor": "vendor.html", "/login": "landing.html"}
 TYPES = {".js": "text/javascript", ".css": "text/css", ".png": "image/png", ".svg": "image/svg+xml", ".woff2": "font/woff2", ".html": "text/html; charset=utf-8"}
@@ -1508,6 +1541,8 @@ class H(BaseHTTPRequestHandler):
                     data = re.sub(rb',url\(/fonts/([\w-]+\.woff2)\) format\("woff2"\)', lambda m: m.group(0) if os.path.isfile(os.path.join(ROOT, "webapp", "fonts", m.group(1).decode())) else b"", data)
                 return self.send(200, data, TYPES.get(os.path.splitext(f)[1], "application/octet-stream"), cache=p.startswith(("/fonts/", "/brand/")) or "v=" in self.path)
         if p == "/favicon.ico": return self.send(200, open(os.path.join(ROOT, "webapp", "brand", "logo.png"), "rb").read(), "image/png", cache=True)
+        m = re.fullmatch(r"/f/([0-9a-f]{12})/([yn])", p)
+        if m: return self.send(200, feedback_page(feedback(m.group(1), m.group(2)), m.group(2)), "text/html; charset=utf-8")
         if p == "/api/connections": return self.send(200, connections())
         if p.startswith("/api/docs/file/"):
             d = next((x for x in DOCS.items if x["id"] == p.rsplit("/", 1)[1] and x.get("source") == "upload"), None)
@@ -1552,6 +1587,10 @@ class H(BaseHTTPRequestHandler):
             n = int(self.headers.get("Content-Length", 0))
             if n > 8_000_000: return self.send(413, {"error": "That file is too big."})
             raw = self.rfile.read(n)
+            m = re.fullmatch(r"/f/([0-9a-f]{12})/n", self.path)
+            if m:
+                note = dict(urllib.parse.parse_qsl(raw.decode())).get("note", "").strip()
+                return self.send(200, feedback_page(feedback(m.group(1), "n", note or None), "n", sent=bool(note)), "text/html; charset=utf-8")
             if self.path == "/api/slack/command": return self.send(*slack_command(raw, self.headers))
             if self.path == "/api/sms/inbound":
                 code, xml = sms_inbound(raw, self.headers); return self.send(code, xml, "text/xml")
