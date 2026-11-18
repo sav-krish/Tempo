@@ -106,7 +106,7 @@ check("the automatic reply is marked as sent by Tempo", any(x.get("ticket_id") =
 tba = S.CX.NetSuite({"NETSUITE_ACCOUNT": "1234567_SB1", "NETSUITE_CONSUMER_KEY": "ck", "NETSUITE_CONSUMER_SECRET": "cs", "NETSUITE_TOKEN_ID": "ti", "NETSUITE_TOKEN_SECRET": "ts"})
 h = tba._auth("POST", tba.base + "/services/rest/query/v1/suiteql?limit=1000&offset=0")["Authorization"]
 check("token-based auth signs with HMAC-SHA256 for the right account", tba.on and tba.base == "https://1234567-sb1.suitetalk.api.netsuite.com" and 'realm="1234567_SB1"' in h and "HMAC-SHA256" in h and "oauth_signature=" in h)
-check("the Connections page lists every system", [x["key"] for x in S.connections()["items"]] == ["zendesk", "netsuite", "push", "slack", "email", "gemini"] and S.connections()["source"] == "Live")
+check("the Connections page lists every system", [x["key"] for x in S.connections()["items"]] == ["zendesk", "netsuite", "push", "slack", "sms", "email", "gemini"] and S.connections()["source"] == "Live")
 c = S.connections(); z = next(x for x in c["items"] if x["key"] == "zendesk")
 check("every connection comes with step-by-step instructions and the fields it needs", all(x["steps"] and x["fields"] for x in c["items"]) and "Admin Center" in " ".join(z["steps"]))
 check("secret values are never sent to the browser", next(f for f in z["fields"] if f["name"] == "ZENDESK_API_TOKEN")["value"] == "" and "zt" not in json.dumps(c))
