@@ -1141,6 +1141,54 @@ def thread_new(body, who):
     return {"ok": True, "id": th["id"]}
 
 
+PO_RE = re.compile(r"\bP\.?O\.?\s*(?:number|num|no\.?|#)?\s*(?:is|=|:|#|-)?\s*([A-Z]{0,4}-?\d{3,}[A-Z0-9-]*)", re.I)
+
+
+def waiting_on(th):
+    """Who a thread is waiting on: the people the last message asked (by @name), or the approver if nobody has heard from them."""
+    msgs = [m for m in th["msgs"] if m["name"] != "Tempo"]
+    if not msgs: return None
+    last = msgs[-1]; asked = [e for e in mentions(last["text"]) if e != last["by"]]
+    if not asked and th["topic"]["kind"] == "invoice":
+        asked = [e for e in th["people"] if e != last["by"] and e != th["by"] and not any(m["by"] == e for m in msgs)]
+    if not asked or th.get("resolved"): return None
+    names = {p["email"]: p["name"] for p in people()}
+    try: hrs = (dt.datetime.now() - dt.datetime.fromisoformat(last["at"])).total_seconds() / 3600
+    except Exception: hrs = 0
+    return {"names": [names.get(e, e) for e in asked], "since": last["at"], "hours": round(hrs, 1)}
+
+
+def record_suggestion(th):
+    """A fact said in conversation that the record does not have yet. Today: a PO number for an invoice still missing one."""
+    if th["topic"]["kind"] != "invoice": return None
+    b = P.bill_by_id.get(str(th["topic"]["ref"]))
+    if not b: return None
+    for m in reversed(th["msgs"]):
+        if m["name"] == "Tempo": continue
+        hit = PO_RE.search(m["text"])
+        if hit and hit.group(1).upper() != (b.get("poNumber") or "").upper() and not any(x.get("applied") == hit.group(1).upper() for x in th["msgs"]):
+            return {"field": "PO number", "value": hit.group(1).upper(), "current": b.get("poNumber") or "", "from": m["name"], "invoice": b["tranId"], "pending_po": b["status"] == "Pending PO"}
+    return None
+
+
+def thread_apply(body, who):
+    """Finance accepts a suggested record update from a thread: it is written to the invoice (and to NetSuite when connected) and noted in the thread."""
+    th = next((t for t in THREADS if t["id"] == body.get("id")), None)
+    if not th or not who or who["role"] != "ap": return {"ok": False, "message": "Only Finance can update a record."}
+    sug = record_suggestion(th)
+    if not sug or sug["value"] != str(body.get("value", "")).upper(): return {"ok": False, "message": "That suggestion has changed. Open the thread again."}
+    b = P.bill_by_id[str(th["topic"]["ref"])]; b["poNumber"] = sug["value"]; note = ""
+    if NS.on:
+        try:
+            url = f"{NS.base}/services/rest/record/v1/vendorBill/{b['internalId']}"; CX._http("PATCH", url, NS._auth("PATCH", url), {"otherRefNum": sug["value"]}); note = " and in NetSuite"
+        except Exception as e: note = f" (NetSuite did not take it: {type(e).__name__}; it is saved in Tempo)"
+    m = thread_post(th, who, f"Added PO number {sug['value']} to {b['tranId']} in the record{note}.")
+    if m: m["applied"] = sug["value"]; save_threads()
+    for tid in BILL_TICKETS[b["internalId"]]:
+        res, aud = E.run([TK[tid]], P); BY[tid] = res[0]
+    return {"ok": True, **thread_get(th["id"], who)}
+
+
 def thread_list(who):
     seen = SEEN.get((who or {}).get("email", ""), {})
     out = []
@@ -1148,7 +1196,7 @@ def thread_list(who):
         if not can_see_thread(who, t): continue
         last = t["msgs"][-1] if t["msgs"] else None
         unread = sum(1 for m in t["msgs"][seen.get(t["id"], 0):] if m["by"] != who.get("email"))
-        out.append({"id": t["id"], "topic": t["topic"], "updated": t["updated"], "resolved": t["resolved"], "count": len(t["msgs"]), "unread": unread if who.get("email") else 0,
+        out.append({"id": t["id"], "topic": t["topic"], "updated": t["updated"], "resolved": t["resolved"], "count": len(t["msgs"]), "unread": unread if who.get("email") else 0, "waiting": waiting_on(t),
                     "last": {"name": last["name"], "text": last["text"][:140]} if last else None, "people": len(t["people"])})
     out.sort(key=lambda x: x["updated"], reverse=True); out.sort(key=lambda x: x["resolved"])      # open threads first, newest first
     return {"threads": out, "unread": sum(x["unread"] for x in out), "people": people(), "slack": bool(SLACK_HOOK)}
@@ -1159,7 +1207,7 @@ def thread_get(tid, who):
     if not th or not can_see_thread(who, th): return None
     if who.get("email") and th["msgs"]: SEEN.setdefault(who["email"], {})[tid] = len(th["msgs"]); save_threads()
     names = {p["email"]: p["name"] for p in people()}
-    return {**th, "people": [{"email": e, "name": names.get(e, e)} for e in th["people"]]}
+    return {**th, "people": [{"email": e, "name": names.get(e, e)} for e in th["people"]], "waiting": waiting_on(th), "suggestion": record_suggestion(th) if who.get("role") == "ap" else None}
 
 
 def thread_act(body, who):
@@ -1489,7 +1537,9 @@ def vendor_prefs(body, who=None):
 
 def automations():
     d, demo = memo("digests", lambda: A.approver_digests(P)), memo("demo", lambda: A.demo_events(P))
-    return {"reminders": [{k: g[k] for k in ("approver", "email", "count", "past_due", "subject", "text")} for g in d], "demo": demo, "signups": sum(1 for v in A.load_prefs().values() if v), "site": A.SITE, "live": LIVE_OUTBOX[:20], "replies": list(reversed(APPROVED_REPLIES))[:40], "mail": MAIL_ON,
+    cal = payment_calendar()
+    cut = (f"\n\nNext payment run: {cal['run_label']}. Approve by {cal['cutoff_label']} to make it." if cal.get("run") else "") + "".join("\n" + h["label"] for h in cal["holidays"])
+    return {"reminders": [{**{k: g[k] for k in ("approver", "email", "count", "past_due", "subject")}, "text": g["text"].replace("\n\nAccounts Payable", cut + "\n\nAccounts Payable")} for g in d], "demo": demo, "signups": sum(1 for v in A.load_prefs().values() if v), "site": A.SITE, "live": LIVE_OUTBOX[:20], "replies": list(reversed(APPROVED_REPLIES))[:40], "mail": MAIL_ON,
             "feedback": {"yes": sum(1 for x in APPROVED_REPLIES if x.get("feedback") == "y"), "no": sum(1 for x in APPROVED_REPLIES if x.get("feedback") == "n"),
                          "notes": [{"subject": x["subject"], "note": x["feedback_note"], "at": x.get("feedback_at")} for x in reversed(APPROVED_REPLIES) if x.get("feedback_note")][:10]},
             "settings": settings(), "auto_eligible": sum(1 for t in P.tickets if auto_ok(t["id"])), "inbox": len(P.tickets), "zendesk": ZD.on}
@@ -1682,6 +1732,7 @@ class H(BaseHTTPRequestHandler):
                 return self.send(200, {"ok": bool(d), **(doc_status(d["vendor"]) if d else {})})
             if self.path == "/api/threads/new": return self.send(200, thread_new(body, w))
             if self.path == "/api/threads/post": return self.send(200, thread_act(body, w))
+            if self.path == "/api/threads/apply": return self.send(200, thread_apply(body, w))
             if self.path == "/api/owner": return self.send(200, set_owner(body, w))
             if self.path == "/api/my/approve": return self.send(200, my_approve(body, w))
             if self.path == "/api/intake": return self.send(200, intake(body))
