@@ -931,8 +931,12 @@ CONNECTORS = {
         "steps": ["Use the AP mailbox's sign-in. Google Workspace: server smtp.gmail.com, port 587, and an app password (Google Account, Security, 2-Step Verification, App passwords). Microsoft 365: smtp.office365.com, port 587.",
                   "Send from is the address replies come from.", "For a demo, put your own address in Send everything to, so no real vendor is emailed.",
                   "Press Save and connect, then Test. Test only signs in to the mail server; it sends nothing."]},
-    "gemini": {"name": "Gemini", "role": "Reads each email and words the reply; its wording is used only if every fact matches the records", "fields": [F("GEMINI_API_KEY", "API key", "", True)],
-        "steps": ["Go to aistudio.google.com and press Get API key, then Create API key.", "Paste it here, press Save and connect, then Test."]},
+    "gemini": {"name": "AI model", "role": "Reads each email and words the reply. Gemini by default, or any OpenAI-compatible model; its wording is used only if every fact matches the records", "fields": [
+        F("GEMINI_API_KEY", "Gemini API key", "", True, optional=True), F("AI_BASE_URL", "Other model: base URL", "e.g. https://api.openai.com/v1", optional=True),
+        F("AI_MODEL", "Other model: name", "e.g. the model your team uses", optional=True), F("AI_API_KEY", "Other model: API key", "", True, optional=True)],
+        "steps": ["For Gemini: go to aistudio.google.com, press Get API key, then Create API key, and paste it in the first box.",
+                  "To use a different model instead (OpenAI, Anthropic, Azure, or one Orchestra hosts), fill in its base URL, model name and key. Tempo is not tied to one AI company.",
+                  "Press Save and connect, then Test. Whatever model you pick, the same fact checker throws away any reply that changes a date, number or reference."]},
 }
 SYNC_THREAD = {"on": False}
 
@@ -949,7 +953,7 @@ def apply_connections():
     ZD, NS, TW = CX.Zendesk(), CX.NetSuite(), CX.Twilio()
     SYNC_KEY, SLACK_HOOK, SLACK_SECRET = os.environ.get("SYNC_KEY", ""), os.environ.get("SLACK_WEBHOOK_URL", ""), os.environ.get("SLACK_SIGNING_SECRET", "")
     MAIL_ON = bool(os.environ.get("SMTP_HOST") and os.environ.get("MAIL_FROM"))
-    if bool(os.environ.get("GEMINI_API_KEY")) != AI.available: AI = E.AIReader(cache_dir=os.path.join(ROOT, ".llm_cache"))
+    AI = E.AIReader(cache_dir=os.path.join(ROOT, ".llm_cache"))
     if (ZD.on or NS.on) and not SYNC_THREAD["on"] and SYNC_THREAD.get("serving"):
         SYNC_THREAD["on"] = True; threading.Thread(target=sync_loop, daemon=True).start()
 
