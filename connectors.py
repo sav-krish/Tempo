@@ -194,3 +194,44 @@ def from_push(body):
     rec = {ALIASES.get(k, k): v for k, v in (body or {}).items() if isinstance(v, list)}
     tickets = rec.pop("tickets", [])
     return rec, [t for t in tickets if isinstance(t, dict) and t.get("id") is not None]
+
+
+# ----------------------------------------------------------------------------- text messages (Twilio)
+class Twilio:
+    """Texts to vendors who asked for them, and texts from vendors (Twilio calls /api/sms/inbound).
+    TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, and TWILIO_FROM (the sending number, +15125550100) or TWILIO_MESSAGING_SID."""
+    name = "Text messages"
+
+    def __init__(self, env=os.environ):
+        self.sid, self.token = env.get("TWILIO_ACCOUNT_SID", ""), env.get("TWILIO_AUTH_TOKEN", "")
+        self.sender, self.service = env.get("TWILIO_FROM", ""), env.get("TWILIO_MESSAGING_SID", "")
+        self.base = (env.get("TWILIO_BASE_URL") or "https://api.twilio.com").rstrip("/")
+        self.on = bool(self.sid and self.token and (self.sender or self.service))
+
+    def _h(self):
+        return {"Authorization": "Basic " + base64.b64encode(f"{self.sid}:{self.token}".encode()).decode(), "Content-Type": "application/x-www-form-urlencoded", "Accept": "application/json"}
+
+    def send(self, to, body):
+        form = {"To": to, "Body": body[:1500], **({"MessagingServiceSid": self.service} if self.service else {"From": self.sender})}
+        req = urllib.request.Request(f"{self.base}/2010-04-01/Accounts/{self.sid}/Messages.json", data=urllib.parse.urlencode(form).encode(), headers=self._h(), method="POST")
+        with urllib.request.urlopen(req, timeout=20) as r: return json.loads(r.read() or b"{}").get("sid", "")
+
+    def valid(self, url, params, signature):
+        """Twilio signs each webhook: base64 HMAC-SHA1 of the full URL plus every POST field, sorted by name."""
+        data = url + "".join(k + params[k] for k in sorted(params))
+        good = base64.b64encode(hmac.new(self.token.encode(), data.encode(), hashlib.sha1).digest()).decode()
+        return bool(self.token) and hmac.compare_digest(good, signature or "")
+
+    def test(self):
+        req = urllib.request.Request(f"{self.base}/2010-04-01/Accounts/{self.sid}.json", headers=self._h())
+        with urllib.request.urlopen(req, timeout=20) as r: d = json.loads(r.read() or b"{}")
+        return f"Connected to Twilio account {d.get('friendly_name') or self.sid}."
+
+
+def e164(raw):
+    """A phone number as +15125550100. US numbers may be typed any way; others need their country code."""
+    s = (raw or "").strip(); digits = "".join(ch for ch in s if ch.isdigit())
+    if s.startswith("+") and 8 <= len(digits) <= 15: return "+" + digits
+    if len(digits) == 10: return "+1" + digits
+    if len(digits) == 11 and digits.startswith("1"): return "+" + digits
+    return None
