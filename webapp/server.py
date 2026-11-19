@@ -602,6 +602,10 @@ SHARED_ON = SHARED_PW.lower() != "off"
 DEMO_ON = os.environ.get("DEMO_LOGIN", "on").lower() != "off"
 DEMO_STAFF = os.environ.get("DEMO_STAFF_EMAIL", "ulla.abernathy@orchestra-mock.example").lower()
 DEMO_VENDOR = os.environ.get("DEMO_VENDOR_EMAIL", "accounts@amberlinetranscrip.example").lower()
+DEMO_EMPLOYEE = os.environ.get("DEMO_EMPLOYEE_EMAIL", "ben.merriweather@orchestra-mock.example").lower()
+# Three easy demo accounts, one per kind of user, all with the password "demo". They open the same records as the people they stand for.
+DEMO_PW = os.environ.get("DEMO_PASSWORD_EASY", "demo").lower()
+DEMO_USERS = {"finance": DEMO_STAFF, "employee": DEMO_EMPLOYEE, "vendor": DEMO_VENDOR}
 ACCOUNTS_ON = bool(SB_URL and SB_PUB)            # individual accounts with their own passwords
 AUTH_ON = ACCOUNTS_ON or ((SHARED_ON or DEMO_ON) and bool(os.environ.get("HOST") or os.environ.get("RENDER")))
 SESSION_HOURS = 12
@@ -651,6 +655,9 @@ def login(body, ip):
     if not email or not pw: return bad_pw()
     # Demo account for presentations: username "Tempo", password "Test", on either side of the sign-in page.
     # Staff side opens Finance as Ulla Abernathy; vendor side opens Amberline Transcription. DEMO_LOGIN=off turns it off.
+    if DEMO_ON and email in DEMO_USERS:                     # finance / employee / vendor, password demo: works from either side of the sign-in page
+        if pw.strip().lower() != DEMO_PW: return bad_pw()
+        return finish_login(DEMO_USERS[email], {**body, "as": None})
     if DEMO_ON and email == "tempo":
         if pw.strip().lower() != "test": return bad_pw()
         return finish_login(DEMO_VENDOR if body.get("as") == "vendor" else DEMO_STAFF, body)
