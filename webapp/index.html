@@ -24,27 +24,27 @@ function rows(items,mk,text,foot){return el('div',{class:'card list'},...items.m
 function verdict(v){return el('div',{class:'verdict '+v.tone},el('div',{class:'mk'},{ok:'✓',warn:'!',bad:'✕',info:'→'}[v.tone]||'–'),el('div',{},el('h3',{},v.title),el('p',{},v.why),el('p',{style:'margin-top:6px;font-weight:600'},'Next: '+v.next)))}
 function proof(t){return el('div',{class:'card'},el('h3',{},'How we know'),el('p',{class:'muted'},'Each check is run against the records.'),...t.checks.map((c,i)=>el('div',{class:'chk'+(c.ok?'':' no'),style:`animation-delay:${.05+i*.05}s`},el('div',{class:'d'},c.ok?'✓':'!'),el('div',{},el('b',{},c.label),el('span',{},c.detail)))),...t.timeline.slice(0,3).map(x=>el('div',{style:'border-top:1px solid var(--line);margin-top:8px;padding-top:12px'},el('b',{style:'font-size:14px'},x.invoice),x.step!=null?tracker(t.steps,x.step):el('div',{class:'note warn'},'Records need a person to check'))))}
 let AIOK=false,CUR='',ME={role:'ap'};let TABS=[['home','Home'],['inbox','Inbox'],['intake','New ticket'],['lookup','Lookup'],['threads','Threads'],['approvals','Approvals'],['safety','Safety net'],['auto','Automations'],['proof','Impact'],['conn','Connections']];
-const NEED={safety:['/api/safety'],threads:['/api/threads'],intake:[],lookup:[],myinbox:['/api/my/tickets'],home:['/api/radar'],inbox:['/api/tickets'],approvals:['/api/radar','/api/approved'],auto:['/api/automations'],proof:['/api/tickets'],conn:['/api/connections'],mine:['/api/my']};
-function go(t){CUR=t;history.replaceState(null,'','#'+t);[...$('#nav').children].forEach(b=>b.setAttribute('aria-selected',b.dataset.t===t));const mb=$('.more-btn');if(mb){const x=TABS.find(y=>y[0]===t&&$(`.more-menu [data-m=${t}]`));mb.setAttribute('aria-selected',!!x);mb.textContent=x?x[1]:'More'}   // the tab lights up at once
+const NEED={safety:['/api/safety'],home:['/api/radar','/api/tickets','/api/safety'],threads:['/api/threads'],intake:[],lookup:[],myinbox:['/api/my/tickets'],home:['/api/radar'],inbox:['/api/tickets'],approvals:['/api/radar','/api/approved'],auto:['/api/automations'],proof:['/api/tickets'],conn:['/api/connections'],mine:['/api/my']};
+function go(t){CUR=t;history.replaceState(null,'','#'+t);[...$('#nav').children].forEach(b=>b.setAttribute('aria-selected',b.dataset.t===t));const mb=$('.more-btn');if(mb){const x=TABS.find(y=>y[0]===t&&$(`.more-menu [data-m=${t}]:not(.prim)`));mb.setAttribute('aria-selected',!!x);mb.textContent=x?x[1]:'More'}   // the tab lights up at once
  if(!NEED[t].every(u=>_c.has(u)))skel(TABS.find(x=>x[0]===t)[1]);VIEWS[t]()}
 async function init(){const sp=splash();ME=await api('/api/me');const full=ME.role==='ap';
  H=harmony({api:'/api/help',hello:'Hi, I’m Mozart. Ask me how to do something in Tempo, or type an invoice number and I will look it up.',chips:full?['How do I find the status of an invoice?','A vendor asked to change their bank details','How do vendors get updates without emailing us?']:['How do I see what I need to approve?','How do the daily reminders work?'],tour:tourNow});
  if(!full)TABS=[['mine','My approvals'],['myinbox','My emails'],['threads','Threads']];      // an employee outside Finance sees only their own work; the server enforces the same rule
  const MORE=['lookup','auto','proof','conn'];          // less-used pages sit under More; every page is also one keystroke away in search
  TABS.filter(([k])=>!MORE.includes(k)).forEach(([k,l])=>$('#nav').append(el('button',{role:'tab','data-t':k,onclick:()=>go(k)},l)));
- const extra=TABS.filter(([k])=>MORE.includes(k));
- if(extra.length){const menu=el('div',{class:'more-menu',role:'menu',hidden:true},...extra.map(([k,l])=>el('button',{role:'menuitem','data-m':k,onclick:()=>{menu.hidden=true;go(k)}},l)));
+ const extra=[...TABS.filter(([k])=>!MORE.includes(k)).map(x=>[...x,'prim']),...TABS.filter(([k])=>MORE.includes(k))];   // on a phone the menu lists every page
+ if(extra.length){const menu=el('div',{class:'more-menu',role:'menu',hidden:true},...extra.map(([k,l,c])=>el('button',{role:'menuitem','data-m':k,class:c||'',onclick:()=>{menu.hidden=true;go(k)}},l)));
   const mb=el('button',{class:'more-btn','data-t':'__more','aria-haspopup':'menu','aria-expanded':'false',onclick:e=>{e.stopPropagation();menu.hidden=!menu.hidden;mb.setAttribute('aria-expanded',String(!menu.hidden))}},'More');
   document.addEventListener('click',()=>{menu.hidden=true;mb.setAttribute('aria-expanded','false')});
   $('#nav').after(el('div',{class:'more-wrap'},mb,menu))}
- $('#me').prepend(el('button',{class:'hbtn kbtn',type:'button',title:'Find anything ('+KBD+')',onclick:()=>palette()},el('span',{'aria-hidden':'true'},'⌕'),'Search',el('kbd',{},KBD)));
+ $('#me').prepend(el('button',{class:'hbtn kbtn',type:'button',title:'Find anything ('+KBD+')',onclick:()=>palette()},el('span',{class:'kic','aria-hidden':'true'}),el('span',{class:'kl'},'Search'),el('kbd',{},KBD)));
  if(ME.auth)$('#me').append(el('b',{title:ME.title},ME.name),el('a',{class:'hbtn',href:'/api/logout',style:'text-decoration:none'},'Sign out'));
  api('/api/status').then(s=>{AIOK=s.available});
  const h=location.hash.slice(1),th=h.match(/^threads\/(\w+)/);if(th){OPEN=th[1];go('threads')}else go(TABS.some(t=>t[0]===h)?h:TABS[0][0]);badge();setInterval(badge,8000);setTimeout(()=>tour(full?'ap':'employee',ME.name,'tour:'+(ME.email||'local')),sp?SPLASH_MS+200:300);
  if(full)['/api/radar','/api/tickets','/api/automations','/api/directory','/api/approved'].forEach(get);       // load the other pages in the background
 }
 
-let H=null,OPEN=null;
+let H=null,OPEN=null,INBOX_F=null;
 
 // ---- Find anything. Cmd/Ctrl+K (or /) opens one box for every invoice, vendor, email and person, plus every page and action.
 // Shortcuts work like Linear and Superhuman: G then a letter goes to a page, ? lists them all. Arrow keys and Enter, Esc to close.
@@ -62,7 +62,7 @@ function palette(start){if(PAL)return PAL.input.focus();
   ...(ME.auth?[{kind:'action',title:'Sign out',sub:ME.name||'',run:()=>location.href='/api/logout'}]:[])];
  const input=el('input',{class:'cmdk-in',placeholder:ME.role==='ap'?'Search invoices, vendors, emails, people… or type a page':'Go to a page or an action…','aria-label':'Search Tempo',autocomplete:'off',spellcheck:'false'});
  const list=el('div',{class:'cmdk-list',role:'listbox'}),box=el('div',{class:'cmdk',role:'dialog','aria-modal':'true','aria-label':'Find anything'},
-  el('div',{class:'cmdk-top'},el('span',{class:'cmdk-ic','aria-hidden':'true'},'⌕'),input,el('kbd',{},'Esc')),list,
+  el('div',{class:'cmdk-top'},el('span',{class:'kic cmdk-ic','aria-hidden':'true'}),input,el('kbd',{},'Esc')),list,
   el('div',{class:'cmdk-foot'},el('span',{},el('kbd',{},'↑'),el('kbd',{},'↓'),' to move'),el('span',{},el('kbd',{},'Enter'),' to open'),el('span',{},el('kbd',{},KBD),' anywhere')));
  const scrim=el('div',{class:'cmdk-scrim',onclick:e=>{if(e.target===scrim)close()}},box);
  let rows=[],sel=0,seq=0,remote=[];
@@ -201,12 +201,25 @@ async safety(){stale('/api/safety');const r=await get('/api/safety');if(CUR!=='s
   card('sn-owed','Questions left hanging','Someone was @mentioned in a thread and has not replied. This is the “I asked on Slack and never heard back” case.',owed),
   card('sn-wait','Emails still waiting','Oldest first. Each one has an owner; nothing sits unassigned.',waiting),
   card('sn-away','Out of office','Mark someone away and their emails move to a colleague until they are back, so nothing waits on an empty desk.',away))},
-async home(){const r=await get('/api/radar');if(CUR!=='home')return;const top=r.groups.slice(0,5),mx=top[0].count;
+async home(){const [r,tk,sn]=await Promise.all([get('/api/radar'),get('/api/tickets'),(stale('/api/safety'),get('/api/safety'))]);if(CUR!=='home')return;
+ // Today: a briefing, not a banner. What needs Ulla now, each number one tap from the work itself.
+ const cnt=k=>tk.tickets.filter(t=>t.bucket===k).length,hr=new Date().getHours(),first=(ME.name||'').split(' ')[0];
+ const day=new Date().toLocaleDateString('en-US',{weekday:'long',month:'long',day:'numeric'});
+ const inbox=k=>()=>{INBOX_F=k;go('inbox')};
+ const tile=(n,label,sub,tone,f)=>el('button',{class:'today-t '+(n?tone:'calm'),type:'button',onclick:f},el('b',{},String(n)),el('span',{},label),el('small',{},sub));
+ const cal=r.calendar||{},left=cal.hours_left;
+ const clock=cal.cutoff_label?el('div',{class:'today-clock'},el('div',{class:'today-ring',style:`--p:${Math.max(4,Math.min(100,100-(left||0)/168*100))}`},el('span',{},left<48?Math.round(left)+'h':Math.round((left||0)/24)+'d')),
+   el('div',{},el('b',{},'Next payment cut-off'),el('span',{},cal.cutoff_label+'. Approve before then to make the '+cal.run_label+' run.'),...(cal.holidays||[]).map(h=>el('span',{class:'today-hol'},h.label)))):null;
+ const brief=el('section',{class:'today'},el('div',{class:'today-head'},el('div',{},el('div',{class:'eyebrow'},day),el('h1',{},(hr<12?'Good morning':hr<18?'Good afternoon':'Good evening')+(first?', '+first:'')+'.'),
+   el('p',{},cnt('send')+cnt('decide')+cnt('fraud')?'Here is what needs you today. Every number opens the work.':'You are all caught up. Nothing needs you right now.')),
+   el('button',{class:'btn mint',onclick:()=>palette()},'Find anything',el('kbd',{},KBD))),
+  el('div',{class:'today-grid'},tile(cnt('send'),'replies ready to send','Checked against the records','ok',inbox('send')),tile(cnt('decide'),'need a decision','A person has to choose','warn',inbox('decide')),
+   tile(cnt('fraud'),'look like fraud','Do not reply; call the vendor','bad',inbox('fraud')),tile(sn.count,'things slipping','Asked twice, overdue, unanswered','warn',()=>go('safety'))),clock);const top=r.groups.slice(0,5),mx=top[0].count;
  const bars=el('div',{class:'bars'},...top.map(g=>el('div',{class:'r'},el('span',{class:'n'},g.approver),el('span',{class:'b'},el('i',{'data-w':Math.round(g.count/mx*100)})),el('span',{class:'muted'},g.count))));
  const pick=(i,t,d,f)=>el('div',{class:'card link',...act(f)},ico(i),el('h3',{},t),el('p',{class:'muted',style:'margin:0'},d));
  const block=(a,k,t,d,rev)=>el('div',{class:'block'+(rev?' rev':'')},art(a),el('div',{},el('div',{class:'k'},k),el('h3',{},t),el('p',{},d)));
   const vend=el('div',{class:'chips'});
- show(el('section',{class:'hero'},el('div',{},el('div',{class:'eyebrow'},'Tempo · Orchestra Accounts Payable'),el('h1',{},'Answer “where’s my payment?” with proof'),el('p',{},'Every payment email comes with a verdict, a reply and the record behind it.'),el('div',{class:'row'},el('button',{class:'btn mint',onclick:()=>go('inbox')},'Open the inbox'),el('button',{class:'btn ghost',onclick:tourNow},'Take the tour'))),svg(ART.hero)),
+ show(brief,
   sec('What do you need to do?','',el('div',{class:'grid'},pick('inbox','Answer a payment email','Verdict, reply and proof.',()=>go('inbox')),pick('check','Approve or chase invoices','Your list, and who holds the rest.',()=>go('approvals')),pick('bolt','See what goes out by itself','Reminders, alerts, vendor updates.',()=>go('auto')),pick('chat','Talk to Mozart','Step-by-step answers to how-to questions.',()=>helpOpen()))),
   sec(`${r.total} invoices are stuck waiting for approval`,'This is why vendors email. Until an invoice is approved, nobody can give them a date.',el('div',{class:'grid'},stat(r.amount,'waiting to be approved',money),stat(r.past_due,'already past due'),stat(Math.round(r.top5_share*100),'held by just five approvers',v=>Math.round(v)+'%')),el('div',{class:'card',style:'margin-top:16px'},el('h3',{},'Who they are waiting on'),bars,el('div',{style:'margin-top:18px'},el('button',{class:'btn sm',onclick:()=>go('approvals')},'See every approver')))),
   sec('See what a vendor sees','Open the vendor page as one of these sample vendors.',el('div',{class:'card'},vend)));
@@ -214,7 +227,7 @@ async home(){const r=await get('/api/radar');if(CUR!=='home')return;const top=r.
  requestAnimationFrame(()=>setTimeout(()=>bars.querySelectorAll('i').forEach(i=>i.style.width=i.dataset.w+'%'),120));
  get('/api/directory').then(d=>vend.append(...d.vendors.slice(0,5).map(v=>el('a',{class:'btn sm sec',href:ME.auth?'/vendor?as='+v.id:'/vendor#email='+encodeURIComponent(v.email),target:'_blank',rel:'noopener'},v.name))))},
 
-async inbox(){const d=await get('/api/tickets');if(CUR!=='inbox')return;const mine=d.workload.some(p=>p.email&&p.email===d.me);let f=mine?'mine':'all';const wrap=el('div');
+async inbox(){const d=await get('/api/tickets');if(CUR!=='inbox')return;const mine=d.workload.some(p=>p.email&&p.email===d.me);let f=INBOX_F||(mine?'mine':'all');INBOX_F=null;const wrap=el('div');
  const pass=(t,k)=>k==='all'||(k==='mine'?t.owner&&t.owner.email===d.me:t.bucket===k),n=k=>d.tickets.filter(t=>pass(t,k)).length;
  const seg=el('div',{class:'seg',role:'group'},...[...(mine?[['mine','Mine']]:[]),['all','All'],['send','Ready to send'],['approver','Waiting on approver'],['decide','Needs a decision'],['fraud','Possible fraud'],['none','No reply']].map(([k,l])=>el('button',{'aria-pressed':k===f,onclick:e=>{f=k;[...seg.children].forEach(b=>b.setAttribute('aria-pressed',b===e.currentTarget));draw()}},`${l} ${n(k)}`)));
  const draw=()=>wrap.replaceChildren(el('div',{class:'card list pop'},...d.tickets.filter(t=>pass(t,f)).map(t=>el('div',{class:'item',...act(()=>ticket(t.id))},el('div',{class:'t'},el('b',{},t.new?el('span',{class:'tag ok',style:'margin-right:8px'},'New'):null,t.subject),el('span',{class:'muted'},t.category+' · '+t.from+(t.owner?' · '+t.owner.name:''))),el('span',{class:'tag '+BK[t.bucket][1]},t.decision?'Reviewed':BK[t.bucket][0]),el('span',{class:'chev'},'›')))));
