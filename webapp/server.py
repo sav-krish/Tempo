@@ -375,9 +375,17 @@ def reply_files(tid):
     return out
 
 
+def track_lines(d):
+    """Tracking links for the invoices a vendor message is about (at most three)."""
+    if not d.get("vendor"): return ""
+    bills = [d["bill"]] if d.get("bill") else [e["bill"] for e in (BY.get(d.get("ticket_id")) or {}).get("_evidence", []) if "bill" in e]
+    bills = [x for x in dict.fromkeys(bills) if x in P.bill_by_id and P.bill_by_id[x]["entity"] == d["vendor"]][:3]
+    return "".join(f"Track invoice {P.bill_by_id[x]['tranId']} any time: {track_url(x)}\n" for x in bills)
+
+
 def footer(d):
-    """Added when a reply goes out, after it was approved and fact-checked: whether it was automatic, a yes/no feedback link, and the way to a person."""
-    return ("\n\n--\n" + ("This reply was sent automatically from our payment records.\n" if d.get("auto") else "")
+    """Added when a reply goes out, after it was approved and fact-checked: whether it was automatic, tracking links, a yes/no feedback link, and the way to a person."""
+    return ("\n\n--\n" + ("This reply was sent automatically from our payment records.\n" if d.get("auto") else "") + track_lines(d)
             + f"Was this helpful? Yes: {A.SITE}/f/{d['id']}/y   No: {A.SITE}/f/{d['id']}/n\nTo talk to a person, just reply to this email.")
 
 
@@ -1529,6 +1537,61 @@ def vendor_notice_approve(body, who):
     return {"ok": True, "at": d["at"], "id": d["id"]}
 
 
+# ----------------------------------------------------------------------------- invoice tracking links
+# Every email and text to a vendor carries a link to that one invoice's live status, like a parcel's tracking number.
+# No sign-in: the link itself is the key (signed, so it cannot be guessed or changed to another invoice). Because a link
+# can be forwarded, the page shows the stage and the dates only: no amount, no bank details, no staff names, no other invoices.
+TRACK_ASKED = {}
+TRACK_DOCS = {"w9", "w8bene", "w8ben", "vat", "ca590"}          # bank details never arrive through a link anyone could forward
+def track_token(bid): return f"{bid}." + hmac.new(SECRET, b"track:" + str(bid).encode(), hashlib.sha256).hexdigest()[:24]
+def track_url(bid): return f"{A.SITE}/t/{track_token(bid)}"
+def bill_of_token(tok):
+    bid = str(tok or "").split(".")[0]
+    return P.bill_by_id.get(bid) if bid and hmac.compare_digest(track_token(bid), str(tok or "")) else None
+
+
+def track_view(tok):
+    b = bill_of_token(tok)
+    if not b: return {"ok": False, "message": "This tracking link is not valid. Use the link in our latest email, or sign in to see all your invoices."}
+    state, rec, _ = E.bill_state(b, P); s = A.stage_of(b, P); vid = b["entity"]
+    when = [E.fdate(b["tranDate"]), None, None, None, None]          # one date per stage: received, approved, scheduled, sent, paid
+    ap = APPROVED.get(b["internalId"])
+    if s is not None and s >= 1: when[1] = E.fdate(ap["at"][:10]) if ap else "Recorded"
+    if state in ("scheduled", "released", "paid"):
+        run = next((r for r in P.run_by_bill.get(b["internalId"], []) if r.get("run_date")), None)
+        when[2] = E.fdate(run["run_date"]) if run else "Recorded"
+    if state == "released": when[3] = E.fdate(rec.get("custbody_released_date") or rec["tranDate"])
+    if state == "paid": when[3] = E.fdate(rec.get("custbody_released_date") or rec["tranDate"]); when[4] = E.fdate(rec["tranDate"])
+    nxt = {"pending": "Next, it is approved inside Orchestra. Then it joins a scheduled payment run, and the payment date appears here.",
+           "approved_no_run": f"Next, it joins a scheduled payment run. Approved invoices are normally paid within {E.WINDOW}.",
+           "scheduled": "Next, the payment is sent on the run date above.",
+           "released": "Next, the payment settles in your account. This page shows Paid once it does.",
+           "paid": "Nothing else to do. This invoice is paid."}.get(state, "A person at Accounts Payable is checking this one and will follow up by email.")
+    docs = doc_status(vid); missing = [{"id": m["id"], "name": m["name"]} for m in docs.get("missing", []) if m["id"] in TRACK_DOCS]
+    cal = payment_calendar()
+    return {"ok": True, "invoice": b["tranId"], "vendor": P.vendor_by_id[vid]["companyName"], "steps": A.STAGES, "step": s, "when": when, "due": E.fdate(b["dueDate"]),
+            "now": E.line_for(b, P)[0] or "A person at Accounts Payable is looking at this invoice and will follow up.", "next": nxt, "why": why_stage(b),
+            "missing": missing, "holidays": [h["label"] for h in cal.get("holidays", [])] if state in ("pending", "approved_no_run", "scheduled") else [],
+            "checked": E.fdate(record_updated(b)), "asked": bool(TRACK_ASKED.get(b["internalId"]))}
+
+
+def track_person(body):
+    """'Talk to a person' from a tracking link: one ticket per invoice per day, arriving in the AP inbox with the invoice already named."""
+    b = bill_of_token(body.get("t"))
+    if not b: return {"ok": False, "message": "This tracking link is not valid."}
+    last = TRACK_ASKED.get(b["internalId"])
+    if last and time.time() - last < 86400: return {"ok": True, "message": "Already sent. A person on our team will reply by email."}
+    v = P.vendor_by_id[b["entity"]]; note = str(body.get("note") or "").strip()[:1500]
+    r = intake({"sender": v["remittanceEmail"], "name": v["companyName"], "subject": f"Question about invoice {b['tranId']} (asked for a person)",
+                "body": f"Invoice {b['tranId']}. Sent from the tracking link. " + (note or "Please have a person contact me about this invoice.") + " I would like to talk to a person."})
+    tid = r["items"][0]["id"] if r.get("ok") else None
+    if tid:
+        TRACK_ASKED[b["internalId"]] = time.time()
+        seniors, staff = team(); fixed = _load(OWNER_FILE, {}); fixed[str(tid)] = staff[0]["email"] if staff else ""
+        os.makedirs(A.STATE_DIR, exist_ok=True); json.dump(fixed, open(OWNER_FILE, "w")); _memo.pop("owners", None)
+    return {"ok": bool(tid), "message": "Sent. A person on our team will reply by email." if tid else "That did not go through. Reply to our email instead."}
+
+
 # ----------------------------------------------------------------------------- text messages to and from vendors
 # A vendor adds a mobile number on their page, confirms it with a 6-digit code, and picks what to be texted about.
 # Texts are built from the same fact-checked line as the emails. A vendor can also text an invoice number to get its status,
@@ -1567,7 +1630,7 @@ def text_vendor(vid, body, event=None):
 def stage_text(b, event):
     line, _, ev = E.line_for(b, P)
     if not line or E.validate({"output_type": "draft_reply", "text": line, "_evidence": [ev]}, P): return None
-    return f"Orchestra AP: {SMS_EVENTS[event]} ({b['tranId']}). {line} {A.SITE}/vendor"
+    return f"Orchestra AP: {SMS_EVENTS[event]} ({b['tranId']}). {line} Track it: {track_url(b['internalId'])}"
 
 
 def text_stage_changes(before):
@@ -1633,7 +1696,7 @@ def sms_reply(phone, text):
     else:
         mine = [b for b in lookup(text)["bills"] if str(b["vendor_id"]) == vid] if not HUMAN.search(text) else []
         if mine:
-            b = mine[0]; reply = "Orchestra AP: " + (b["line"] or f"{b['invoice']}: a person is checking this one and will follow up by email.")
+            b = mine[0]; reply = "Orchestra AP: " + (b["line"] or f"{b['invoice']}: a person is checking this one and will follow up by email.") + (f" Track it: {track_url(b['id'])}" if b.get("id") in P.bill_by_id else "")
         else:
             v = P.vendor_by_id[vid]
             r = intake({"sender": v["remittanceEmail"], "name": v["companyName"], "subject": "Text message from " + phone, "body": text})
@@ -1667,7 +1730,7 @@ def automations():
 
 
 VENDOR_OK = re.compile(r"^/($|vendor$|favicon\.ico$|art\.js$|app\.css$|theme\.css$|brand/|fonts/|api/vendor/)")
-PUBLIC = re.compile(r"^/($|login$|favicon\.ico$|art\.js$|app\.css$|theme\.css$|brand/|fonts/|api/login$|api/logout$|api/me$|api/sync/push$|api/slack/command$|api/sms/inbound$|f/[0-9a-f]{12}/[yn]$)")
+PUBLIC = re.compile(r"^/($|login$|favicon\.ico$|art\.js$|app\.css$|theme\.css$|brand/|fonts/|api/login$|api/logout$|api/me$|api/sync/push$|api/slack/command$|api/sms/inbound$|f/[0-9a-f]{12}/[yn]$|t/\d+\.[0-9a-f]{24}$|api/track(/person|/doc)?$)")
 EMPLOYEE_OK = re.compile(r"^/(team$|api/threads(/new|/post|/[0-9a-f]+)?$|api/my$|api/my/approve$|api/my/tickets$|api/my/invoice/[^/]+$|api/ticket/\d+$|api/ai_assist$|api/help$|api/status$)")
 PAGES = {"/": "landing.html", "/team": "index.html", "/vendor": "vendor.html", "/login": "landing.html"}
 TYPES = {".js": "text/javascript", ".css": "text/css", ".png": "image/png", ".svg": "image/svg+xml", ".woff2": "font/woff2", ".html": "text/html; charset=utf-8"}
@@ -1763,6 +1826,7 @@ class H(BaseHTTPRequestHandler):
         if p == "/api/lookup": return self.send(200, lookup(urllib.request.unquote((self.path.split("q=", 1) + [""])[1].split("&")[0]).replace("+", " ")))
         if p == "/api/logout": return self.redirect("/", self.cookie("", 0))
         if p in PAGES: return self.send(200, page(PAGES[p]), "text/html; charset=utf-8")
+        if p.startswith("/t/"): return self.send(200, page("track.html"), "text/html; charset=utf-8")
         if p == "/brand/mozart":            # Orchestra's Mozart artwork
             return self.send(200, open(os.path.join(ROOT, "webapp", "brand", "mozart.png"), "rb").read(), "image/png", cache=True)
         if p in ("/app.css", "/art.js") or p.startswith("/fonts/") or p.startswith("/brand/"):
@@ -1868,6 +1932,8 @@ class H(BaseHTTPRequestHandler):
             if self.path == "/api/my/approve": return self.send(200, my_approve(body, w))
             if self.path == "/api/intake": return self.send(200, intake(body))
             if self.path == "/api/vendor/login": return self.send(200, vendor_login(body))
+            if self.path == "/api/track": return self.send(200, track_view(body.get("t")))
+            if self.path == "/api/track/person": return self.send(200, track_person(body))
             if self.path == "/api/vendor/invoices": return self.send(200, vendor_invoices(body, w))
             if self.path == "/api/vendor/prefs": return self.send(200, vendor_prefs(body, w))
             if self.path == "/api/vendor/invoice": return self.send(200, vendor_invoice(body, w))
@@ -1905,8 +1971,13 @@ class H(BaseHTTPRequestHandler):
         """Document upload: the body is the file itself, streamed to disk. /api/vendor/doc?type=w9&name=file.pdf"""
         if self.locked(): return
         q = dict(urllib.parse.parse_qsl(self.path.split("?", 1)[1] if "?" in self.path else ""))
-        if self.path.split("?")[0] != "/api/vendor/doc": return self.send(404, {"error": "not found"})
-        vid = vendor_id(q, self.who())
+        route = self.path.split("?")[0]
+        if route not in ("/api/vendor/doc", "/api/track/doc"): return self.send(404, {"error": "not found"})
+        if route == "/api/track/doc":                       # from a tracking link: only that invoice's vendor, only tax forms
+            b = bill_of_token(q.get("t")); vid = b["entity"] if b else None
+            if not vid: return self.send(403, {"ok": False, "message": "This tracking link is not valid."})
+            if q.get("type") not in TRACK_DOCS: return self.send(400, {"ok": False, "message": "Send bank details by signing in to your Tempo page."})
+        else: vid = vendor_id(q, self.who())
         if not vid: return self.send(403, {"ok": False, "message": "Please sign in again."})
         if q.get("type") not in {r["id"] for r in DOC.rules()}: return self.send(400, {"ok": False, "message": "Unknown document type."})
         n = int(self.headers.get("Content-Length", 0) or 0)
