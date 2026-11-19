@@ -168,8 +168,8 @@ nav button{padding:0 11px;font-size:13.5px}.bar{gap:12px}
 .phone-in{display:flex;gap:8px;padding:10px;border-top:1px solid var(--line)}.phone-in input{min-height:38px;height:38px}
 /* Mozart, the helper */
 .fab{width:auto;height:58px;padding:0 20px 0 6px;border-radius:99px;gap:10px;display:flex;align-items:center;font:600 15px var(--font)}
-.fab .mz-face{width:46px;height:46px;border-radius:50%;background:#dff5cf;object-fit:cover;object-position:50% 20%}
-.drawer .mz-face{width:40px;height:40px;border-radius:50%;background:#dff5cf;object-fit:cover;object-position:50% 20%}
+.fab .mz-face{width:46px;height:46px;border-radius:50%;background:#dff5cf;object-fit:cover}
+.drawer .mz-face{width:40px;height:40px;border-radius:50%;background:#dff5cf;object-fit:cover}
 @media(max-width:600px){.fab span{display:none}.fab{padding:0 6px}}
 
 .pluck.talk .pl-hi{animation:up .55s cubic-bezier(.2,.8,.2,1) forwards}.pluck.talk .pl-sub{animation:up .55s .15s cubic-bezier(.2,.8,.2,1) forwards}

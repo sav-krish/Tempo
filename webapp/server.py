@@ -1746,10 +1746,8 @@ class H(BaseHTTPRequestHandler):
         if p == "/api/lookup": return self.send(200, lookup(urllib.request.unquote((self.path.split("q=", 1) + [""])[1].split("&")[0]).replace("+", " ")))
         if p == "/api/logout": return self.redirect("/", self.cookie("", 0))
         if p in PAGES: return self.send(200, page(PAGES[p]), "text/html; charset=utf-8")
-        if p == "/brand/mozart":            # Orchestra's own artwork if it has been added, otherwise the drawn version
-            png = os.path.join(ROOT, "webapp", "brand", "mozart.png")
-            f = png if os.path.isfile(png) else os.path.join(ROOT, "webapp", "brand", "mozart.svg")
-            return self.send(200, open(f, "rb").read(), "image/png" if f.endswith(".png") else "image/svg+xml", cache=True)
+        if p == "/brand/mozart":            # Orchestra's Mozart artwork
+            return self.send(200, open(os.path.join(ROOT, "webapp", "brand", "mozart.png"), "rb").read(), "image/png", cache=True)
         if p in ("/app.css", "/art.js") or p.startswith("/fonts/") or p.startswith("/brand/"):
             f = os.path.join(ROOT, "webapp", *([os.path.basename(p)] if p in ("/app.css", "/art.js") else [p.split("/")[1], os.path.basename(p)]))
             if os.path.isfile(f):
