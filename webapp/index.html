@@ -23,14 +23,21 @@ function expander(text,foot){return row=>()=>{const nx=row.nextSibling;if(nx&&nx
 function rows(items,mk,text,foot){return el('div',{class:'card list'},...items.map(x=>{const row=el('div',{class:'item'},...mk(x),el('span',{class:'chev'},'›'));const f=expander(text(x),foot)(row);Object.assign(row,{tabIndex:0,onclick:f,onkeydown:e=>e.key==='Enter'&&f()});row.setAttribute('role','button');return row}))}
 function verdict(v){return el('div',{class:'verdict '+v.tone},el('div',{class:'mk'},{ok:'✓',warn:'!',bad:'✕',info:'→'}[v.tone]||'–'),el('div',{},el('h3',{},v.title),el('p',{},v.why),el('p',{style:'margin-top:6px;font-weight:600'},'Next: '+v.next)))}
 function proof(t){return el('div',{class:'card'},el('h3',{},'How we know'),el('p',{class:'muted'},'Each check is run against the records.'),...t.checks.map((c,i)=>el('div',{class:'chk'+(c.ok?'':' no'),style:`animation-delay:${.05+i*.05}s`},el('div',{class:'d'},c.ok?'✓':'!'),el('div',{},el('b',{},c.label),el('span',{},c.detail)))),...t.timeline.slice(0,3).map(x=>el('div',{style:'border-top:1px solid var(--line);margin-top:8px;padding-top:12px'},el('b',{style:'font-size:14px'},x.invoice),x.step!=null?tracker(t.steps,x.step):el('div',{class:'note warn'},'Records need a person to check'))))}
-let AIOK=false,CUR='',ME={role:'ap'};let TABS=[['home','Home'],['inbox','Inbox'],['intake','New ticket'],['lookup','Lookup'],['threads','Threads'],['approvals','Approvals'],['auto','Automations'],['proof','Impact'],['conn','Connections']];
-const NEED={threads:['/api/threads'],intake:[],lookup:[],myinbox:['/api/my/tickets'],home:['/api/radar'],inbox:['/api/tickets'],approvals:['/api/radar','/api/approved'],auto:['/api/automations'],proof:['/api/tickets'],conn:['/api/connections'],mine:['/api/my']};
-function go(t){CUR=t;history.replaceState(null,'','#'+t);[...$('#nav').children].forEach(b=>b.setAttribute('aria-selected',b.dataset.t===t));   // the tab lights up at once
+let AIOK=false,CUR='',ME={role:'ap'};let TABS=[['home','Home'],['inbox','Inbox'],['intake','New ticket'],['lookup','Lookup'],['threads','Threads'],['approvals','Approvals'],['safety','Safety net'],['auto','Automations'],['proof','Impact'],['conn','Connections']];
+const NEED={safety:['/api/safety'],threads:['/api/threads'],intake:[],lookup:[],myinbox:['/api/my/tickets'],home:['/api/radar'],inbox:['/api/tickets'],approvals:['/api/radar','/api/approved'],auto:['/api/automations'],proof:['/api/tickets'],conn:['/api/connections'],mine:['/api/my']};
+function go(t){CUR=t;history.replaceState(null,'','#'+t);[...$('#nav').children].forEach(b=>b.setAttribute('aria-selected',b.dataset.t===t));const mb=$('.more-btn');if(mb){const x=TABS.find(y=>y[0]===t&&$(`.more-menu [data-m=${t}]`));mb.setAttribute('aria-selected',!!x);mb.textContent=x?x[1]:'More'}   // the tab lights up at once
  if(!NEED[t].every(u=>_c.has(u)))skel(TABS.find(x=>x[0]===t)[1]);VIEWS[t]()}
 async function init(){const sp=splash();ME=await api('/api/me');const full=ME.role==='ap';
  H=harmony({api:'/api/help',hello:'Hi, I’m Mozart. Ask me how to do something in Tempo, or type an invoice number and I will look it up.',chips:full?['How do I find the status of an invoice?','A vendor asked to change their bank details','How do vendors get updates without emailing us?']:['How do I see what I need to approve?','How do the daily reminders work?'],tour:tourNow});
  if(!full)TABS=[['mine','My approvals'],['myinbox','My emails'],['threads','Threads']];      // an employee outside Finance sees only their own work; the server enforces the same rule
- TABS.forEach(([k,l])=>$('#nav').append(el('button',{role:'tab','data-t':k,onclick:()=>go(k)},l)));
+ const MORE=['lookup','auto','proof','conn'];          // less-used pages sit under More; every page is also one keystroke away in search
+ TABS.filter(([k])=>!MORE.includes(k)).forEach(([k,l])=>$('#nav').append(el('button',{role:'tab','data-t':k,onclick:()=>go(k)},l)));
+ const extra=TABS.filter(([k])=>MORE.includes(k));
+ if(extra.length){const menu=el('div',{class:'more-menu',role:'menu',hidden:true},...extra.map(([k,l])=>el('button',{role:'menuitem','data-m':k,onclick:()=>{menu.hidden=true;go(k)}},l)));
+  const mb=el('button',{class:'more-btn','data-t':'__more','aria-haspopup':'menu','aria-expanded':'false',onclick:e=>{e.stopPropagation();menu.hidden=!menu.hidden;mb.setAttribute('aria-expanded',String(!menu.hidden))}},'More');
+  document.addEventListener('click',()=>{menu.hidden=true;mb.setAttribute('aria-expanded','false')});
+  $('#nav').after(el('div',{class:'more-wrap'},mb,menu))}
+ $('#me').prepend(el('button',{class:'hbtn kbtn',type:'button',title:'Find anything ('+KBD+')',onclick:()=>palette()},el('span',{'aria-hidden':'true'},'⌕'),'Search',el('kbd',{},KBD)));
  if(ME.auth)$('#me').append(el('b',{title:ME.title},ME.name),el('a',{class:'hbtn',href:'/api/logout',style:'text-decoration:none'},'Sign out'));
  api('/api/status').then(s=>{AIOK=s.available});
  const h=location.hash.slice(1),th=h.match(/^threads\/(\w+)/);if(th){OPEN=th[1];go('threads')}else go(TABS.some(t=>t[0]===h)?h:TABS[0][0]);badge();setInterval(badge,8000);setTimeout(()=>tour(full?'ap':'employee',ME.name,'tour:'+(ME.email||'local')),sp?SPLASH_MS+200:300);
@@ -38,6 +45,59 @@ async function init(){const sp=splash();ME=await api('/api/me');const full=ME.ro
 }
 
 let H=null,OPEN=null;
+
+// ---- Find anything. Cmd/Ctrl+K (or /) opens one box for every invoice, vendor, email and person, plus every page and action.
+// Shortcuts work like Linear and Superhuman: G then a letter goes to a page, ? lists them all. Arrow keys and Enter, Esc to close.
+const GO_KEYS={h:'home',i:'inbox',n:'intake',l:'lookup',t:'threads',a:'approvals',s:'safety',u:'auto',p:'proof',c:'conn',m:'mine',e:'myinbox'};
+const MAC=/Mac|iPhone|iPad/.test(navigator.platform||navigator.userAgent),KBD=MAC?'⌘K':'Ctrl K';
+const KIND={invoice:['Invoice','#'],vendor:['Vendor','V'],email:['Email','@'],person:['Person','P'],page:['Page','→'],action:['Action','★']};
+let PAL=null,GWAIT=0;
+function palette(start){if(PAL)return PAL.input.focus();
+ const keyOf=t=>Object.keys(GO_KEYS).find(k=>GO_KEYS[k]===t);
+ const pages=TABS.map(([k,l])=>({kind:'page',title:l,sub:'Go to '+l,hint:keyOf(k)?'G '+keyOf(k).toUpperCase():'',run:()=>go(k)}));
+ const acts=[...(TABS.some(t=>t[0]==='intake')?[{kind:'action',title:'Classify a new email',sub:'Paste an email or upload a ticket file',hint:'G N',run:()=>go('intake')}]:[]),
+  {kind:'action',title:'Ask Mozart',sub:'How-to questions, or type an invoice number',run:()=>H&&H.open()},
+  {kind:'action',title:'Keyboard shortcuts',sub:'Every shortcut in Tempo',hint:'?',run:()=>palette('?')},
+  {kind:'action',title:'Replay the welcome tour',sub:'A one-minute walk through Tempo',run:()=>tourNow()},
+  ...(ME.auth?[{kind:'action',title:'Sign out',sub:ME.name||'',run:()=>location.href='/api/logout'}]:[])];
+ const input=el('input',{class:'cmdk-in',placeholder:ME.role==='ap'?'Search invoices, vendors, emails, people… or type a page':'Go to a page or an action…','aria-label':'Search Tempo',autocomplete:'off',spellcheck:'false'});
+ const list=el('div',{class:'cmdk-list',role:'listbox'}),box=el('div',{class:'cmdk',role:'dialog','aria-modal':'true','aria-label':'Find anything'},
+  el('div',{class:'cmdk-top'},el('span',{class:'cmdk-ic','aria-hidden':'true'},'⌕'),input,el('kbd',{},'Esc')),list,
+  el('div',{class:'cmdk-foot'},el('span',{},el('kbd',{},'↑'),el('kbd',{},'↓'),' to move'),el('span',{},el('kbd',{},'Enter'),' to open'),el('span',{},el('kbd',{},KBD),' anywhere')));
+ const scrim=el('div',{class:'cmdk-scrim',onclick:e=>{if(e.target===scrim)close()}},box);
+ let rows=[],sel=0,seq=0,remote=[];
+ function close(){scrim.classList.add('out');setTimeout(()=>scrim.remove(),140);PAL=null}
+ function pick(i){const r=rows[i];if(!r)return;close();r.run()}
+ function paint(){list.replaceChildren();let last=null;
+  if(!rows.length){list.append(el('div',{class:'cmdk-empty'},input.value.trim().length<2?'Type at least two letters.':'Nothing matches “'+input.value.trim()+'”. Try an invoice number, a vendor or a name.'));return}
+  rows.forEach((r,i)=>{const g=r.group||KIND[r.kind][0]+'s';if(g!==last){list.append(el('div',{class:'cmdk-g'},g));last=g}
+   const it=el('div',{class:'cmdk-it'+(i===sel?' on':''),role:'option','aria-selected':i===sel,onmousemove:()=>{if(sel!==i){sel=i;paint()}},onclick:()=>pick(i)},
+    el('span',{class:'cmdk-k k-'+r.kind,'aria-hidden':'true'},KIND[r.kind][1]),el('span',{class:'cmdk-t'},el('b',{},r.title),r.sub?el('small',{},r.sub):null),r.hint?el('kbd',{},r.hint):null);
+   list.append(it)});
+  const on=list.querySelector('.on');on&&on.scrollIntoView({block:'nearest'})}
+ function local(q){q=q.toLowerCase();const m=x=>!q||x.title.toLowerCase().includes(q)||(x.sub||'').toLowerCase().includes(q);
+  return [...pages.filter(m).map(x=>({...x,group:'Pages'})),...acts.filter(m).map(x=>({...x,group:'Actions'}))]}
+ function shortcuts(){rows=[...Object.entries(GO_KEYS).filter(([k,t])=>TABS.some(x=>x[0]===t)).map(([k,t])=>({kind:'page',group:'Go to a page: press G, then',title:TABS.find(x=>x[0]===t)[1],hint:'G '+k.toUpperCase(),run:()=>go(t)})),
+   {kind:'action',group:'Anywhere',title:'Find anything',hint:KBD,run:()=>palette()},{kind:'action',group:'Anywhere',title:'Find anything',sub:'when you are not typing',hint:'/',run:()=>palette()},
+   {kind:'action',group:'Anywhere',title:'This list',hint:'?',run:()=>palette('?')},{kind:'action',group:'Anywhere',title:'Close a window',hint:'Esc',run:()=>{}}];sel=0;paint()}
+ async function update(){const q=input.value.trim();if(q==='?')return shortcuts();
+  const base=local(q);rows=[...remote,...base];sel=0;paint();
+  if(ME.role!=='ap'||q.length<2){remote=[];rows=base;paint();return}
+  const my=++seq;await new Promise(r=>setTimeout(r,110));if(my!==seq)return;
+  let r;try{r=await api('/api/search?q='+encodeURIComponent(q))}catch(e){return}if(my!==seq||!PAL)return;
+  remote=r.items.map(x=>({...x,run:x.kind==='email'?()=>ticket(x.id,'inbox'):x.kind==='person'?()=>go('threads'):()=>lookupFor(x.go)}));
+  rows=[...remote,...base];sel=0;paint()}
+ input.addEventListener('input',update);
+ input.addEventListener('keydown',e=>{if(e.key==='ArrowDown'){e.preventDefault();sel=Math.min(rows.length-1,sel+1);paint()}else if(e.key==='ArrowUp'){e.preventDefault();sel=Math.max(0,sel-1);paint()}
+  else if(e.key==='Enter'){e.preventDefault();pick(sel)}else if(e.key==='Escape'){e.preventDefault();close()}});
+ document.body.append(scrim);PAL={input,close};input.value=start||'';update();requestAnimationFrame(()=>input.focus())}
+document.addEventListener('keydown',e=>{const typing=e.target.closest&&e.target.closest('input,textarea,select,[contenteditable="true"]');
+ if((e.metaKey||e.ctrlKey)&&!e.altKey&&e.key.toLowerCase()==='k'){e.preventDefault();palette();return}
+ if(typing||e.metaKey||e.ctrlKey||e.altKey||PAL)return;
+ if(e.key==='/'){e.preventDefault();palette();return}
+ if(e.key==='?'){e.preventDefault();palette('?');return}
+ if(e.key==='g'){GWAIT=Date.now();return}
+ if(GWAIT&&Date.now()-GWAIT<1500){GWAIT=0;const t=GO_KEYS[e.key.toLowerCase()];if(t&&TABS.some(x=>x[0]===t)){e.preventDefault();go(t)}}});
 // ---- Thread alerts: when someone replies in a thread you are in, a pop-up appears (with a soft pluck), the tab title shows the count,
 // and a desktop alert is shown if this tab is in the background and alerts are allowed.
 let PREV=null,AC=null,VIEWING=null;const TITLE=document.title;
@@ -118,6 +178,29 @@ async lookup(q0){const inp=el('input',{id:'lq',placeholder:'Invoice number, vend
  inp.addEventListener('input',()=>{clearTimeout(timer);timer=setTimeout(search,220)});
  show(el('div',{},el('h1',{},'Lookup'),el('p',{class:'sub'},'Check any invoice or vendor yourself, straight from the records. Use it whenever a decision in the inbox does not look right.')),inp,el('div',{style:'margin-top:18px'},res));setTimeout(()=>inp.focus(),50);search()},
 
+async safety(){stale('/api/safety');const r=await get('/api/safety');if(CUR!=='safety')return;
+ const ago=h=>h<1?'just now':h<24?Math.round(h)+' h':Math.round(h/24)+(Math.round(h/24)===1?' day':' days');
+ const tile=(n,label,id,bad)=>el('a',{class:'sn-tile'+(n?(bad?' bad':' warn'):' ok'),href:'#safety',onclick:e=>{e.preventDefault();document.getElementById(id)?.scrollIntoView({behavior:'smooth',block:'start'})}},el('b',{},n?String(n):'✓'),el('span',{},label));
+ const line=(tag,tone,title,sub,f,extra)=>el('div',{class:'item',...(f?act(f):{})},el('span',{class:'tag '+tone},tag),el('div',{class:'t'},el('b',{},title),el('span',{class:'muted'},sub)),extra||el('span',{class:'chev'},'›'));
+ const clear=t=>el('div',{class:'sn-clear'},el('span',{'aria-hidden':'true'},'✓'),t);
+ const card=(id,title,why,body)=>el('section',{class:'card sn-card',id},el('h3',{},title),el('p',{class:'muted',style:'margin:0 0 6px'},why),body);
+ const again=r.again.length?el('div',{class:'list',style:'padding:0'},...r.again.map(x=>line('Asked '+x.times+'×',x.replied?'':'warn',x.vendor+' · '+x.invoice,x.stage+' · '+(x.replied?'replied':'no reply yet')+(x.owner?' · '+x.owner:''),()=>ticket(x.ticket,'safety')))):clear('No vendor has had to ask twice.');
+ const waiting=r.waiting.length?el('div',{class:'list',style:'padding:0'},...r.waiting.map(x=>line(ago(x.hours),x.hours>72?'warn':'',x.subject,x.kind+(x.owner?' · '+x.owner:''),()=>ticket(x.ticket,'safety'))),r.waiting_total>r.waiting.length?el('div',{class:'item',...act(()=>go('inbox'))},el('div',{class:'t'},el('b',{},`See all ${r.waiting_total} in the Inbox`)),el('span',{class:'chev'},'›')):null):clear('Every email has a reply or a decision.');
+ const owed=r.owed.length?el('div',{class:'list',style:'padding:0'},...r.owed.map(x=>line(ago(x.hours),x.hours>24?'warn':'',x.label,'Waiting on '+x.names.join(', '),()=>{OPEN=x.id;go('threads')}))):clear('Nobody is waiting on an answer in Threads.');
+ const esc=x=>{const b=el('button',{class:'btn sm',type:'button',onclick:async e=>{e.stopPropagation();b.disabled=true;b.textContent='Sending…';const y=await api('/api/safety/escalate',{email:x.email});b.textContent=y.ok?'Escalated':'Escalate';b.title=y.message||'';if(y.ok)toast('Escalated',y.message,'Open the thread',()=>{OPEN=y.thread;go('threads')});else b.disabled=false}},'Escalate');return b};
+ const overdue=r.overdue.length?el('div',{class:'list',style:'padding:0'},...r.overdue.map(x=>line(x.count+' late','bad',x.approver+(x.delegate_for?' (covering for '+x.delegate_for+')':''),`Oldest ${x.oldest} days (${x.invoice}) · ${money(x.amount)} waiting`,()=>lookupFor(x.invoice),esc(x)))):clear('No approval is past its '+r.sla+'-day deadline.');
+ const opt=(v,t)=>el('option',{value:v},t),who=el('select',{id:'sn-who','aria-label':'Who is away'},opt('','Who is away?'),...r.team.map(p=>opt(p.email,p.name))),until=el('input',{id:'sn-until',type:'date','aria-label':'Back on',min:new Date().toISOString().slice(0,10)}),cov=el('select',{id:'sn-cov','aria-label':'Who covers'},opt('','Who covers?'),...r.team.map(p=>opt(p.email,p.name))),msg=el('div');
+ const setb=el('button',{class:'btn sm',type:'button',onclick:async()=>{const y=await api('/api/safety/away',{email:who.value,until:until.value,cover:cov.value});if(!y.ok){msg.replaceChildren(el('div',{class:'note warn pop'},y.message));return}stale('/api/tickets');VIEWS.safety()}},'Set cover');
+ const away=el('div',{},...r.away.map(x=>line('Away','',x.name+' until '+x.until,`${x.cover} is covering · ${x.moved} email${x.moved===1?'':'s'} moved`,null,el('button',{class:'btn sm sec',type:'button',onclick:async()=>{await api('/api/safety/away',{email:x.email,back:true});stale('/api/tickets');VIEWS.safety()}},'Mark back'))),
+  el('div',{class:'sn-form'},who,until,cov,setb),msg);
+ show(el('div',{class:'sn-head'},el('div',{class:'eyebrow'},'Safety net'),el('h1',{},r.count?'A few things are slipping':'Nothing is falling through the cracks'),
+   el('p',{class:'muted'},'Tempo checks for what usually goes wrong: a vendor asking twice, an email nobody answered, a question left hanging in a thread, an approval past its deadline, and someone out of office.')),
+  el('div',{class:'sn-tiles'},tile(r.again_total,'vendors asked again','sn-again',true),tile(r.waiting_total,'emails without a reply','sn-wait'),tile(r.owed.length,'questions left hanging','sn-owed'),tile(r.overdue_total,'approvals past '+r.sla+' days','sn-late',true),tile(r.away.length,'people away','sn-away')),
+  card('sn-again','Vendors who had to ask again','The same invoice, asked about more than once and still not paid. Answer these first: they are the ones most likely to escalate.',again),
+  card('sn-late','Approvals past the deadline','Each approver with invoices waiting more than '+r.sla+' days. Escalate opens a thread with them and a senior, and posts to Slack when it is connected.',overdue),
+  card('sn-owed','Questions left hanging','Someone was @mentioned in a thread and has not replied. This is the “I asked on Slack and never heard back” case.',owed),
+  card('sn-wait','Emails still waiting','Oldest first. Each one has an owner; nothing sits unassigned.',waiting),
+  card('sn-away','Out of office','Mark someone away and their emails move to a colleague until they are back, so nothing waits on an empty desk.',away))},
 async home(){const r=await get('/api/radar');if(CUR!=='home')return;const top=r.groups.slice(0,5),mx=top[0].count;
  const bars=el('div',{class:'bars'},...top.map(g=>el('div',{class:'r'},el('span',{class:'n'},g.approver),el('span',{class:'b'},el('i',{'data-w':Math.round(g.count/mx*100)})),el('span',{class:'muted'},g.count))));
  const pick=(i,t,d,f)=>el('div',{class:'card link',...act(f)},ico(i),el('h3',{},t),el('p',{class:'muted',style:'margin:0'},d));
@@ -260,7 +343,7 @@ function openNew(x){const steps=[['Read the email',x.from+(x.sender.known?' is o
  const b=el('div',{class:'card pop',style:'margin:16px 0 0;border-color:var(--brand)'},el('div',{class:'row sp'},el('h3',{style:'margin:0'},'Classified'+(x.ms!=null?' in '+(x.ms/1000).toFixed(2)+' s':'')),el('span',{class:'tag '+BK[x.bucket][1]},BK[x.bucket][0])),
   el('div',{class:'grid',style:'margin-top:12px;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px'},...steps.map(([t,d],i)=>el('div',{class:'chk',style:`animation-delay:${.08+i*.18}s;border:0;padding:0`},el('div',{class:'d'},String(i+1)),el('div',{},el('b',{},t),el('span',{},d))))));
  ticket(x.id,'intake',b)}
-async function ticket(id,back,banner){back=back||'inbox';CUR='ticket';skel('Opening…');const t=await get('/api/ticket/'+id);const backL={threads:'‹ Threads',intake:'‹ New ticket',lookup:'‹ Lookup',inbox:'‹ Inbox',myinbox:'‹ My emails',mine:'‹ My approvals'}[back];
+async function ticket(id,back,banner){back=back||'inbox';CUR='ticket';skel('Opening…');const t=await get('/api/ticket/'+id);const backL={safety:'‹ Safety net',threads:'‹ Threads',intake:'‹ New ticket',lookup:'‹ Lookup',inbox:'‹ Inbox',myinbox:'‹ My emails',mine:'‹ My approvals'}[back];
  const isReply=t.type==='draft_reply',STD=t.text||'';let src='standard',AIR=null;
  const dr=el('div',{class:'draft'},STD||'No reply is written for this one.'),ed=el('textarea',{'aria-label':'Edit the reply',style:'min-height:230px;display:none'}),dm=el('div'),who=el('div',{class:'row',style:isReply?'margin:0 0 12px;min-height:34px':'display:none'}),aic=el('div',{class:'card'},el('h3',{},'What the AI read'),el('div',{class:'sk',style:'height:74px'}));
  const say=(c,...x)=>dm.replaceChildren(el('div',{class:'note pop '+c},...x));
