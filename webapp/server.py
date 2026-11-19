@@ -380,7 +380,7 @@ def track_lines(d):
     if not d.get("vendor"): return ""
     bills = [d["bill"]] if d.get("bill") else [e["bill"] for e in (BY.get(d.get("ticket_id")) or {}).get("_evidence", []) if "bill" in e]
     bills = [x for x in dict.fromkeys(bills) if x in P.bill_by_id and P.bill_by_id[x]["entity"] == d["vendor"]][:3]
-    return "".join(f"Track invoice {P.bill_by_id[x]['tranId']} any time: {track_url(x)}\n" for x in bills)
+    return "".join(f"Track invoice {P.bill_by_id[x]['tranId']} (sign in to view): {track_url(x)}\n" for x in bills)
 
 
 def footer(d):
@@ -1539,20 +1539,26 @@ def vendor_notice_approve(body, who):
 
 # ----------------------------------------------------------------------------- invoice tracking links
 # Every email and text to a vendor carries a link to that one invoice's live status, like a parcel's tracking number.
-# No sign-in: the link itself is the key (signed, so it cannot be guessed or changed to another invoice). Because a link
-# can be forwarded, the page shows the stage and the dates only: no amount, no bank details, no staff names, no other invoices.
+# Opening it needs sign-in: a signed-out visitor signs in first and lands straight on that invoice. Only that invoice's
+# vendor (or Finance) can open it, and the link is signed, so it cannot be guessed or changed to another invoice.
+# The page shows the stage and the dates: no bank details, no staff names, no other invoices.
+TRACK_PATH = re.compile(r"^/t/\d+\.[0-9a-f]{24}$")
 TRACK_ASKED = {}
 TRACK_DOCS = {"w9", "w8bene", "w8ben", "vat", "ca590"}          # bank details never arrive through a link anyone could forward
 def track_token(bid): return f"{bid}." + hmac.new(SECRET, b"track:" + str(bid).encode(), hashlib.sha256).hexdigest()[:24]
 def track_url(bid): return f"{A.SITE}/t/{track_token(bid)}"
-def bill_of_token(tok):
+def bill_of_token(tok, who=None):
+    """The invoice a link points to, if the link is genuine and the signed-in person may see it (its own vendor, or Finance)."""
     bid = str(tok or "").split(".")[0]
-    return P.bill_by_id.get(bid) if bid and hmac.compare_digest(track_token(bid), str(tok or "")) else None
+    b = P.bill_by_id.get(bid) if bid and hmac.compare_digest(track_token(bid), str(tok or "")) else None
+    if not b: return None
+    if AUTH_ON and not (who and (who["role"] == "ap" or (who["role"] == "vendor" and str(who["id"]) == str(b["entity"])))): return None
+    return b
 
 
-def track_view(tok):
-    b = bill_of_token(tok)
-    if not b: return {"ok": False, "message": "This tracking link is not valid. Use the link in our latest email, or sign in to see all your invoices."}
+def track_view(tok, who=None):
+    b = bill_of_token(tok, who)
+    if not b: return {"ok": False, "message": "This invoice is not on the account you are signed in with. Sign in with the email Orchestra has on file for this vendor."}
     state, rec, _ = E.bill_state(b, P); s = A.stage_of(b, P); vid = b["entity"]
     when = [E.fdate(b["tranDate"]), None, None, None, None]          # one date per stage: received, approved, scheduled, sent, paid
     ap = APPROVED.get(b["internalId"])
@@ -1575,14 +1581,14 @@ def track_view(tok):
             "checked": E.fdate(record_updated(b)), "asked": bool(TRACK_ASKED.get(b["internalId"]))}
 
 
-def track_person(body):
+def track_person(body, who=None):
     """'Talk to a person' from a tracking link: one ticket per invoice per day, arriving in the AP inbox with the invoice already named."""
-    b = bill_of_token(body.get("t"))
+    b = bill_of_token(body.get("t"), who)
     if not b: return {"ok": False, "message": "This tracking link is not valid."}
     last = TRACK_ASKED.get(b["internalId"])
     if last and time.time() - last < 86400: return {"ok": True, "message": "Already sent. A person on our team will reply by email."}
     v = P.vendor_by_id[b["entity"]]; note = str(body.get("note") or "").strip()[:1500]
-    r = intake({"sender": v["remittanceEmail"], "name": v["companyName"], "subject": f"Question about invoice {b['tranId']} (asked for a person)",
+    r = intake({"sender": (who or {}).get("email") if (who or {}).get("role") == "vendor" else v["remittanceEmail"], "name": v["companyName"], "subject": f"Question about invoice {b['tranId']} (asked for a person)",
                 "body": f"Invoice {b['tranId']}. Sent from the tracking link. " + (note or "Please have a person contact me about this invoice.") + " I would like to talk to a person."})
     tid = r["items"][0]["id"] if r.get("ok") else None
     if tid:
@@ -1729,8 +1735,8 @@ def automations():
             "settings": settings(), "auto_eligible": sum(1 for t in P.tickets if auto_ok(t["id"])), "inbox": len(P.tickets), "zendesk": ZD.on}
 
 
-VENDOR_OK = re.compile(r"^/($|vendor$|favicon\.ico$|art\.js$|app\.css$|theme\.css$|brand/|fonts/|api/vendor/)")
-PUBLIC = re.compile(r"^/($|login$|favicon\.ico$|art\.js$|app\.css$|theme\.css$|brand/|fonts/|api/login$|api/logout$|api/me$|api/sync/push$|api/slack/command$|api/sms/inbound$|f/[0-9a-f]{12}/[yn]$|t/\d+\.[0-9a-f]{24}$|api/track(/person|/doc)?$)")
+VENDOR_OK = re.compile(r"^/($|vendor$|t/\d+\.[0-9a-f]{24}$|api/track(/person|/doc)?$|favicon\.ico$|art\.js$|app\.css$|theme\.css$|brand/|fonts/|api/vendor/)")
+PUBLIC = re.compile(r"^/($|login$|favicon\.ico$|art\.js$|app\.css$|theme\.css$|brand/|fonts/|api/login$|api/logout$|api/me$|api/sync/push$|api/slack/command$|api/sms/inbound$|f/[0-9a-f]{12}/[yn]$)")
 EMPLOYEE_OK = re.compile(r"^/(team$|api/threads(/new|/post|/[0-9a-f]+)?$|api/my$|api/my/approve$|api/my/tickets$|api/my/invoice/[^/]+$|api/ticket/\d+$|api/ai_assist$|api/help$|api/status$)")
 PAGES = {"/": "landing.html", "/team": "index.html", "/vendor": "vendor.html", "/login": "landing.html"}
 TYPES = {".js": "text/javascript", ".css": "text/css", ".png": "image/png", ".svg": "image/svg+xml", ".woff2": "font/woff2", ".html": "text/html; charset=utf-8"}
@@ -1804,6 +1810,7 @@ class H(BaseHTTPRequestHandler):
             w = self.who()
             if PUBLIC.match(p) or (w and (w["role"] == "ap" or (w["role"] == "vendor" and VENDOR_OK.match(p)) or (w["role"] == "employee" and EMPLOYEE_OK.match(p)))): return False
             if p.startswith("/api/"): self.send(401 if not w else 403, {"error": "Sign in first." if not w else "Your account cannot see this."})
+            elif not w and TRACK_PATH.match(p): self.redirect("/?next=" + urllib.parse.quote(p, safe=""))      # sign in, then straight to that invoice
             else: self.redirect("/" if not w else ("/vendor" if w["role"] == "vendor" else "/team"))
             return True
         team, vend = os.environ.get("APP_PASSWORD"), os.environ.get("VENDOR_PASSWORD")
@@ -1932,8 +1939,8 @@ class H(BaseHTTPRequestHandler):
             if self.path == "/api/my/approve": return self.send(200, my_approve(body, w))
             if self.path == "/api/intake": return self.send(200, intake(body))
             if self.path == "/api/vendor/login": return self.send(200, vendor_login(body))
-            if self.path == "/api/track": return self.send(200, track_view(body.get("t")))
-            if self.path == "/api/track/person": return self.send(200, track_person(body))
+            if self.path == "/api/track": return self.send(200, track_view(body.get("t"), w))
+            if self.path == "/api/track/person": return self.send(200, track_person(body, w))
             if self.path == "/api/vendor/invoices": return self.send(200, vendor_invoices(body, w))
             if self.path == "/api/vendor/prefs": return self.send(200, vendor_prefs(body, w))
             if self.path == "/api/vendor/invoice": return self.send(200, vendor_invoice(body, w))
@@ -1974,7 +1981,7 @@ class H(BaseHTTPRequestHandler):
         route = self.path.split("?")[0]
         if route not in ("/api/vendor/doc", "/api/track/doc"): return self.send(404, {"error": "not found"})
         if route == "/api/track/doc":                       # from a tracking link: only that invoice's vendor, only tax forms
-            b = bill_of_token(q.get("t")); vid = b["entity"] if b else None
+            b = bill_of_token(q.get("t"), self.who()); vid = b["entity"] if b else None
             if not vid: return self.send(403, {"ok": False, "message": "This tracking link is not valid."})
             if q.get("type") not in TRACK_DOCS: return self.send(400, {"ok": False, "message": "Send bank details by signing in to your Tempo page."})
         else: vid = vendor_id(q, self.who())
