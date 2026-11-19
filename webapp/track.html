@@ -25,7 +25,7 @@ textarea{width:100%;min-height:76px;margin-top:10px;font:inherit;padding:10px 12
 .files{display:grid;gap:8px;margin-top:10px}.files label{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px 12px;border:1px dashed var(--line);border-radius:12px;cursor:pointer;font-weight:600}
 .files input{position:absolute;opacity:0;width:1px;height:1px}
 </style></head><body>
-<header><div class="bar"><span class="brand"><img src="/brand/logo.png" alt="Orchestra" onerror="this.remove()"><span>Tempo</span></span></div></header>
+<header><div class="bar"><a class="brand" href="/vendor" style="text-decoration:none"><img src="/brand/logo.png" alt="Orchestra" onerror="this.remove()"><span>Tempo</span></a></div></header>
 <main id="app" class="trk"><p class="muted">Checking Orchestra's payment records…</p></main>
 <script src="/art.js"></script><script>
 const T=location.pathname.split('/').pop(),$=s=>document.querySelector(s);
@@ -33,7 +33,7 @@ const NAMES=['Received','Approved','In a payment run','Payment sent','Paid'];
 const HEAD={null:'A person is checking this invoice',0:'We have it. It is waiting for approval.',1:'Approved. Waiting for a payment run.',2:'Scheduled for payment',3:'Payment sent',4:'Paid'};
 async function load(){let r;try{r=await api('/api/track',{t:T})}catch(e){r={ok:false,message:'Could not reach Orchestra just now. Try again in a minute.'}}
  const app=$('#app');
- if(!r.ok){app.replaceChildren(el('div',{class:'k'},'Invoice tracking'),el('h1',{},'We could not open this link'),el('p',{class:'muted'},r.message),el('a',{class:'btn',href:'/vendor',style:'margin-top:16px'},'Sign in to see all your invoices'));return}
+ if(!r.ok){app.replaceChildren(el('div',{class:'k'},'Invoice tracking'),el('h1',{},'We could not open this link'),el('p',{class:'muted'},r.message),el('a',{class:'btn',href:'/api/logout',style:'margin-top:16px'},'Sign in with a different email'));return}
  document.title=r.invoice+' · Track your invoice';
  const s=r.step;                                   // 0 received, 1 approved, 2 scheduled, 3 sent, 4 paid (null: a person is checking)
  const rows=r.steps.map((n,i)=>{const done=s!=null&&i<=s,now=s!=null&&i===s&&s<4;
@@ -55,7 +55,7 @@ async function load(){let r;try{r=await api('/api/track',{t:T})}catch(e){r={ok:f
  pb.onclick=async()=>{pb.disabled=true;pb.textContent='Sending…';const x=await api('/api/track/person',{t:T,note:tx.value});msg.replaceChildren(el('div',{class:'note '+(x.ok?'ok':'warn')+' pop',style:'margin:10px 0 0'},x.message));pb.textContent=x.ok?'Sent':'Talk to a person';pb.disabled=x.ok};
  parts.push(el('div',{class:'box'},el('h2',{},'Not what you expected?'),el('p',{},'A person on our Accounts Payable team will look at it and reply by email.'),r.asked?null:tx,pb,msg));
  parts.push(el('div',{class:'mz'},el('img',{src:'/brand/mozart-face.png',alt:''}),el('span',{},'Checked against Orchestra\'s payment records. Last change on this invoice: '+r.checked+'. This page updates by itself.')));
- parts.push(el('p',{class:'muted',style:'font-size:12px;margin-top:14px'},'This link shows only this invoice, without amounts or bank details. To see all your invoices, ',el('a',{href:'/vendor'},'sign in'),'.'));
+ parts.push(el('p',{class:'muted',style:'font-size:12px;margin-top:14px'},'You are signed in. ',el('a',{href:'/vendor'},'See all your invoices'),' · ',el('a',{href:'/api/logout'},'Sign out')));
  app.replaceChildren(...parts)}
 load();setInterval(()=>{if(!document.hidden&&!document.activeElement.matches('textarea'))load()},60000);
 </script></body></html>
