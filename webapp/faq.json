@@ -229,6 +229,17 @@
  },
  {
   "aud": "vendor",
+  "id": "v-person",
+  "q": "Who is approving or handling my invoice?",
+  "keys": "who approver approving approve approves handling handles handler assigned assignee owner owns name employee person staff contact email in charge responsible working holding up team member",
+  "steps": [
+   "For privacy, we don’t share which person at Orchestra approves or handles an invoice. You see the stage it is at and the dates from our records.",
+   "Open the invoice to see why it is at that stage, for example “It is waiting for internal approval”.",
+   "To talk to someone, open the invoice and choose “I’d like to talk to a person”, or reply to any email from Accounts Payable. Our team will answer."
+  ]
+ },
+ {
+  "aud": "vendor",
   "id": "v-tempo",
   "q": "What is Tempo?",
   "keys": "what is tempo this site for why about",
