@@ -57,3 +57,26 @@ hole = grow(mask, 5) & alpha                                   # a little wider 
 base[hole] = fill[hole]
 Image.fromarray(base.astype(np.uint8)).save(os.path.join(HERE, "mozart-play.png"), optimize=True)
 print(f"hand offset x={x0} y={y0} size {x1 - x0}x{y1 - y0}")
+
+
+# 4. High-resolution copies for the sign-in scene, which zooms in close.
+#    The artwork is two flat colours (dark green and mint), so it can be enlarged cleanly: enlarge where each pixel sits
+#    between the two colours, then sharpen that back to a crisp edge. Every flat area comes out exactly one of the two
+#    colours, so the patch filled behind the lifted hand matches its surroundings exactly.
+HD = 3
+px = im[im[..., 3] > 250][:, :3].astype(float); lum = px.sum(1)
+DARK, MINT = np.median(px[lum < lum.mean()], axis=0), np.median(px[lum >= lum.mean()], axis=0)
+def hd(arr, out):
+    a = arr.astype(float); v = MINT - DARK
+    t = np.clip(((a[..., :3] - DARK) @ v) / (v @ v), 0, 1); t[a[..., 3] < 8] = 0          # outside the figure counts as outline colour
+    up = lambda ch: np.array(Image.fromarray(ch.astype(np.float32), "F").resize((arr.shape[1] * HD, arr.shape[0] * HD), Image.BICUBIC))
+    sharp = lambda x: 1 / (1 + np.exp(-(x - .5) * 14))
+    k = np.exp(-np.arange(-6, 7) ** 2 / (2 * (0.9 * HD) ** 2)); k /= k.sum()       # a slight blur first, so stair-steps from the pixel grid come out as smooth curves
+    blur = lambda x: np.apply_along_axis(lambda r: np.convolve(r, k, "same"), 0, np.apply_along_axis(lambda r: np.convolve(r, k, "same"), 1, x))
+    T, A = sharp(np.clip(blur(up(t)), 0, 1)), sharp(np.clip(blur(up(a[..., 3] / 255)), 0, 1))
+    rgb = DARK + T[..., None] * (MINT - DARK)
+    Image.fromarray(np.dstack([rgb, A * 255]).round().clip(0, 255).astype(np.uint8)).save(os.path.join(HERE, out), optimize=True)
+hd(im, "mozart-hd.png"); hd(base, "mozart-play.png"); hd(hand[y0:y1, x0:x1], "mozart-bowhand.png")
+face = Image.open(os.path.join(HERE, "mozart-hd.png")).crop((21 * HD, 0, 621 * HD, 600 * HD))          # the head, square
+face.resize((384, 384), Image.LANCZOS).save(os.path.join(HERE, "mozart-face.png"), optimize=True)
+print("high-resolution copies written at", HD, "x")

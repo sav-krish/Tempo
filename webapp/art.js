@@ -110,7 +110,7 @@ function pluck(role,name,go,ac){
  const HX=215,HY=852,HW=287,HH=150,G=[440,905],GP=pt(0,A0+40,2),D0=[GP[0]-G[0],GP[1]-G[1]],CUFF=[226,992],ELBOW=[150,1010];
  const svgEl=document.createElementNS(NS,'svg');svgEl.setAttribute('viewBox',`0 0 ${W} ${H}`);svgEl.setAttribute('class','pl-svg');svgEl.setAttribute('preserveAspectRatio','xMidYMid slice');
  svgEl.innerHTML=`<g id="cam"><circle cx="${W/2}" cy="${OY+IH*SC*.55}" r="300" fill="#ebfedc" opacity=".12"/><circle cx="${W/2}" cy="${OY+IH*SC*.55}" r="262" fill="#ebfedc"/>
-  <g id="sway"><g transform="translate(${OX},${OY}) scale(${SC})"><mask id="mzsil" mask-type="alpha" maskUnits="userSpaceOnUse" x="0" y="0" width="${IW}" height="${IH}"><image href="/brand/mozart.png" width="${IW}" height="${IH}"/></mask>
+  <g id="sway"><g transform="translate(${OX},${OY}) scale(${SC})"><mask id="mzsil" mask-type="alpha" maskUnits="userSpaceOnUse" x="0" y="0" width="${IW}" height="${IH}"><image href="/brand/mozart-hd.png" width="${IW}" height="${IH}"/></mask>
   <image href="/brand/mozart-play.png" width="${IW}" height="${IH}"/>
   <g id="strs" stroke="#2b3a12" stroke-linecap="round" fill="none"></g>
   <g id="bow" stroke-linecap="round" stroke-linejoin="round">
