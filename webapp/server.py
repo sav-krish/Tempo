@@ -436,13 +436,24 @@ def vendor_messages(vid):
     return [{"subject": x["subject"], "text": x["text"], "at": x["sent_at"], "attached": x.get("attached") or []} for x in reversed(APPROVED_REPLIES) if x.get("vendor") == vid and x.get("sent_at")][:30]
 
 
+_VENDOR_WORDS = " ".join(v["companyName"] for v in P.vendors).lower()
+STAFF_IDS = sorted({n for e in P.employees for n in (f"{e['firstName']} {e['lastName']}".lower(), e["email"].lower(), (e.get("delegateEmail") or "").lower(),
+                    e["lastName"].lower() if e["lastName"].lower() not in _VENDOR_WORDS else "") if n}, key=len, reverse=True)
+def staff_named(text):
+    """Employee names or emails in a message. Vendors may see an invoice's status, never who at Orchestra is handling or approving it."""
+    t = (text or "").lower()
+    return [n for n in STAFF_IDS if re.search(r"(?<![\w.@-])" + re.escape(n) + r"(?![\w-])", t)]
+
+
 def approve_reply(tid, text, source, who):
     """A human-edited reply goes through the same fact checker as a machine draft: no date, reference or bank wording that is not in the records."""
     o = BY[tid]; text = (text or o["text"] or "").strip()[:6000]
     if o["output_type"] != "draft_reply" or not text: return None, []
     probs = E.validate({**o, "text": text}, P) if text != o["text"] else []
-    if probs: return None, probs
     c = E.build_ctx(TK[tid], P); vend = c.vendor_from_sender or next((P.bill_by_id[e["bill"]]["entity"] for e in o["_evidence"] if "bill" in e), None)
+    if not c.emp and staff_named(text):
+        probs = probs + ["It names someone at Orchestra (" + ", ".join(staff_named(text)) + "). Vendors see the status, not who is handling it: sign it from Accounts Payable."]
+    if probs: return None, probs
     d = {"id": uuid.uuid4().hex[:12], "ticket_id": tid, "vendor": vend if not c.emp else None, "to": o["recipient"], "subject": "Re: " + TK[tid]["subject"], "text": text, "source": source if source in ("gemini", "standard", "edited") else "standard",
          "by": (who or {}).get("name") or "Reviewer", "at": dt.datetime.now().isoformat(timespec="minutes").replace("T", " "), "status": "Approved, ready to send"}
     APPROVED_REPLIES[:] = [x for x in APPROVED_REPLIES if x.get("ticket_id") != tid or x.get("sent_at")] + [d]
