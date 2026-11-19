@@ -30,10 +30,15 @@ function draw(){const em=el('input',{id:'em',type:'text',inputmode:'email',autoc
  const f=el('form',{},NEXT?el('div',{class:'note pop',style:'text-align:left;margin-bottom:12px'},'Sign in to see your invoice. You will go straight to it.'):null,el('div',{class:'muted',style:'text-align:left;font-size:12px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;margin-bottom:8px'},'Sign in to your account'),em,pw,b,ME.hint?el('p',{class:'muted',style:'margin:10px 0 0;font-size:14px;text-align:left'},'Use your own email. The password is ',el('b',{},ME.hint),'.'):null,err);
  f.addEventListener('submit',e=>{e.preventDefault();go(em.value,pw.value,b,'Sign in',err)});
  const parts=[f];
- if(ME.demo){const db=el('button',{type:'button',class:'btn sec',style:'width:100%;margin-top:10px'},who==='vendor'?'Try the demo vendor page':'Try the demo workspace'),derr=el('div');
-  db.onclick=()=>go('Tempo','Test',db,db.textContent,derr);
-  parts.push(el('div',{class:'demo-box'},el('div',{class:'muted',style:'font-size:12px;font-weight:700;letter-spacing:.08em;text-transform:uppercase'},'Testing Tempo?'),
-   el('p',{class:'muted',style:'margin:6px 0 0;font-size:14px'},'A separate demo account with sample data. Username ',el('b',{},'Tempo'),', password ',el('b',{},'Test'),'. It opens ',who==='vendor'?'a sample vendor, Amberline Transcription.':'the Finance workspace.'),db,derr))}
+ if(ME.demo){const derr=el('div');
+  // Three demo accounts, one per kind of user. Same records as the real people they stand for. Nobody is named here.
+  const acct=(u,role,what)=>{const bt=el('button',{type:'button',class:'btn sm',style:'flex:none'},'Sign in');bt.onclick=()=>go(u,'demo',bt,'Sign in',derr);
+   return el('div',{class:'demo-row'},el('div',{class:'demo-who'},el('b',{},role),el('span',{},what),el('span',{class:'demo-cred'},'Username ',el('code',{},u),' · Password ',el('code',{},'demo'))),bt)};
+  parts.push(el('div',{class:'demo-box'},el('div',{class:'muted',style:'font-size:12px;font-weight:700;letter-spacing:.08em;text-transform:uppercase'},'Want to try it? Use a demo account'),
+   el('p',{class:'muted',style:'margin:6px 0 4px;font-size:14px'},'Sample data only. Each opens what that kind of user really sees.'),
+   acct('finance','Finance team','The inbox, approvals, the safety net and everything else'),
+   acct('employee','Employee who approves invoices','Only the invoices waiting on them, and their own emails'),
+   acct('vendor','Vendor','Their own invoices, messages, documents and text updates'),derr))}
  form.replaceChildren(...parts)}
 $('#app').append(
  rise(el('img',{src:'/brand/logo.png',alt:'Orchestra',style:'height:26px;display:block;margin:0 auto 26px'}),0),

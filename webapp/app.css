@@ -261,8 +261,13 @@ kbd{display:inline-block;font:600 11px/1 var(--font);padding:4px 6px;border-radi
 .today-ring{flex:none;width:58px;height:58px;border-radius:50%;display:grid;place-items:center;background:conic-gradient(var(--mint) calc(var(--p)*1%),color-mix(in srgb,var(--brand-ink) 14%,transparent) 0)}
 .today-ring span{width:44px;height:44px;border-radius:50%;background:var(--brand);display:grid;place-items:center;font-weight:700;font-size:14px;opacity:1!important}
 @media (max-width:640px){.today{padding:24px 18px}.today-t b{font-size:32px}}
-.more-menu .prim{display:none}
-@media (max-width:760px){header nav{display:none}.more-menu .prim{display:block}.more-wrap{margin-left:auto}header .me{padding-left:10px;margin-left:4px}header .me .hbtn{padding:0 10px}header .bar{padding:0 14px;gap:8px}.brand span{display:none}
+.more-menu .prim{display:none}.more-wrap.mob-only{display:none}
+@media (max-width:760px){header nav{display:none}.more-menu .prim{display:block}.more-wrap.mob-only{display:block}.more-wrap{margin-left:auto}header .me{padding-left:10px;margin-left:4px}header .me .hbtn{padding:0 10px}header .bar{padding:0 14px;gap:8px}.brand span{display:none}
  .today-grid{grid-template-columns:1fr 1fr;gap:10px}.today-t{padding:14px}.today-t small{display:none}}
 .kic{display:inline-block;width:15px;height:15px;flex:none;background:currentColor;-webkit-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.4' stroke-linecap='round'%3E%3Ccircle cx='10.5' cy='10.5' r='6.5'/%3E%3Cpath d='M15.5 15.5 21 21'/%3E%3C/svg%3E") center/contain no-repeat;mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.4' stroke-linecap='round'%3E%3Ccircle cx='10.5' cy='10.5' r='6.5'/%3E%3Cpath d='M15.5 15.5 21 21'/%3E%3C/svg%3E") center/contain no-repeat}
 .cmdk-ic.kic{width:19px;height:19px}
+
+/* ---- Demo accounts on the sign-in page */
+.demo-row{display:flex;align-items:center;gap:12px;padding:12px 0;border-top:1px solid var(--line)}.demo-row:first-of-type{margin-top:8px}
+.demo-who{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px;text-align:left}.demo-who b{font-size:15px}.demo-who span{font-size:13px;color:var(--ink2)}
+.demo-cred code{font:600 12.5px/1 ui-monospace,SFMono-Regular,Menlo,monospace;background:var(--fill);padding:3px 6px;border-radius:6px;color:var(--ink)}
