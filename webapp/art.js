@@ -130,7 +130,7 @@ function pluck(role,name,go,ac){
  document.body.append(ov);requestAnimationFrame(()=>ov.classList.add('on'));
  const tune=staff?[[440,.3,1.0],[659.25,1.25,1.15]]:[[523.25,.3,1.6]];tune.forEach(([f,t,d])=>bowSound(ac,f,t,d,.05));
  try{fetch(go,{credentials:'same-origin'})}catch(e){}                  // warm the next page while the scene plays
- const ease=x=>x<0?0:x>1?1:x<.5?4*x*x*x:1-Math.pow(-2*x+2,3)/2,T1=1.2,T2=2.1,END=3.1;let done=false,t0=performance.now(),fly=[],nextNote=T1;
+ const ease=x=>x<0?0:x>1?1:x<.5?4*x*x*x:1-Math.pow(-2*x+2,3)/2,T1=.55,T2=1.25,END=2.5;let done=false,t0=performance.now(),fly=[],nextNote=T1;
  (function frame(now){const t=(now-t0)/1000;
   const z=ease((t-T1)/(T2-T1)),k=4.2+(.78-4.2)*z,cx=F[0]+(W/2-F[0])*z,cy=F[1]+(H/2+92-F[1])*z;          // shot 1: close on bow and strings; shot 2: pull back to Mozart
   cam.setAttribute('transform',`translate(${W/2},${H/2}) scale(${k}) translate(${-cx},${-cy})`);
