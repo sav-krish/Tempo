@@ -1,0 +1,61 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
+<title>Track your invoice · Orchestra</title>
+<link rel="stylesheet" href="/theme.css"><link rel="stylesheet" href="/app.css">
+<style>
+/* One invoice, like a parcel: where it is, what happens next, what you can do. Built for a phone first. */
+.trk{max-width:560px;margin:0 auto;padding:28px max(16px,env(safe-area-inset-left,0px)) 40px max(16px,env(safe-area-inset-right,0px))}
+.trk .k{font-size:12px;font-weight:700;letter-spacing:.1em;text-transform:uppercase;color:var(--ink2)}
+.trk h1{font-size:clamp(26px,7vw,34px);line-height:1.1;margin:6px 0 4px;text-wrap:balance}
+.lane{position:relative;margin:22px 0 6px;padding-left:4px}
+.st{display:grid;grid-template-columns:28px 1fr auto;gap:12px;align-items:start;padding:0 0 22px;position:relative}
+.st:not(:last-child)::before{content:"";position:absolute;left:13px;top:26px;bottom:2px;width:2px;background:var(--line)}
+.st.done:not(:last-child)::before{background:var(--brand)}
+.dot{width:28px;height:28px;border-radius:50%;border:2px solid var(--line);background:var(--card);display:grid;place-items:center;font-size:13px;color:var(--ink2);z-index:1}
+.st.done .dot{background:var(--brand);border-color:var(--brand);color:var(--brand-ink)}
+.st.now .dot{box-shadow:0 0 0 0 color-mix(in srgb,var(--brand) 45%,transparent);animation:ping 1.8s infinite}
+@keyframes ping{70%{box-shadow:0 0 0 12px transparent}100%{box-shadow:0 0 0 0 transparent}}
+@media (prefers-reduced-motion:reduce){.st.now .dot{animation:none}}
+.st b{display:block;font-size:16px}.st .d{font-size:14px;color:var(--ink2)}.st .when{font-size:14px;color:var(--ink2);font-variant-numeric:tabular-nums;white-space:nowrap}
+.st.now b{color:var(--ink)}.st:not(.done) b{color:var(--ink2);font-weight:600}
+.box{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:18px;margin-top:14px}
+.box h2{font-size:15px;margin:0 0 6px}.box p{margin:0;color:var(--ink2);font-size:15px}
+.heads{background:var(--fill)}
+.mz{display:flex;gap:10px;align-items:center;margin-top:18px;color:var(--ink2);font-size:13px}.mz img{width:34px;height:34px;border-radius:50%;background:#dff5cf}
+textarea{width:100%;min-height:76px;margin-top:10px;font:inherit;padding:10px 12px;border-radius:12px;border:1px solid var(--line);background:var(--bg);color:var(--ink);box-sizing:border-box}
+.files{display:grid;gap:8px;margin-top:10px}.files label{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px 12px;border:1px dashed var(--line);border-radius:12px;cursor:pointer;font-weight:600}
+.files input{position:absolute;opacity:0;width:1px;height:1px}
+</style></head><body>
+<header><div class="bar"><span class="brand"><img src="/brand/logo.png" alt="Orchestra" onerror="this.remove()"><span>Tempo</span></span></div></header>
+<main id="app" class="trk"><p class="muted">Checking Orchestra's payment records…</p></main>
+<script src="/art.js"></script><script>
+const T=location.pathname.split('/').pop(),$=s=>document.querySelector(s);
+const NAMES=['Received','Approved','In a payment run','Payment sent','Paid'];
+const HEAD={null:'A person is checking this invoice',0:'We have it. It is waiting for approval.',1:'Approved. Waiting for a payment run.',2:'Scheduled for payment',3:'Payment sent',4:'Paid'};
+async function load(){let r;try{r=await api('/api/track',{t:T})}catch(e){r={ok:false,message:'Could not reach Orchestra just now. Try again in a minute.'}}
+ const app=$('#app');
+ if(!r.ok){app.replaceChildren(el('div',{class:'k'},'Invoice tracking'),el('h1',{},'We could not open this link'),el('p',{class:'muted'},r.message),el('a',{class:'btn',href:'/vendor',style:'margin-top:16px'},'Sign in to see all your invoices'));return}
+ document.title=r.invoice+' · Track your invoice';
+ const s=r.step;                                   // 0 received, 1 approved, 2 scheduled, 3 sent, 4 paid (null: a person is checking)
+ const rows=r.steps.map((n,i)=>{const done=s!=null&&i<=s,now=s!=null&&i===s&&s<4;
+  return el('div',{class:'st'+(done?' done':'')+(now?' now':''),role:'listitem'},el('div',{class:'dot','aria-hidden':'true'},done?'✓':String(i+1)),
+   el('div',{},el('b',{},NAMES[i]),i===0?el('div',{class:'d'},'Due '+r.due):null),el('div',{class:'when'},done?(r.when[i]||''):''))});
+ const parts=[el('div',{class:'k'},r.vendor+' · Invoice '+r.invoice),el('h1',{},HEAD[s]??HEAD.null),el('p',{class:'muted',style:'margin:0;font-size:16px'},r.now),
+  el('div',{class:'lane',role:'list','aria-label':'Payment stages'},...rows),
+  el('div',{class:'box'},el('h2',{},'What happens next'),el('p',{},r.next))];
+ if(r.holidays.length)parts.push(el('div',{class:'box heads'},el('h2',{},'Heads-up'),...r.holidays.map(h=>el('p',{},h))));
+ if(r.missing.length){const note=el('div');parts.push(el('div',{class:'box'},el('h2',{},'One thing you can do now'),el('p',{},'We still need '+r.missing.map(m=>m.name).join(' and ')+' to pay you. Add it here and the team can move forward.'),
+   el('div',{class:'files'},...r.missing.map(m=>{const f=el('input',{type:'file',id:'f-'+m.id,accept:'.pdf,.png,.jpg,.jpeg'});const lb=el('label',{for:'f-'+m.id},el('span',{},'Upload '+m.name),el('span',{class:'tag'},'PDF or photo'));
+    f.onchange=async()=>{const file=f.files[0];if(!file)return;lb.firstChild.textContent='Uploading…';try{const x=await fetch(`/api/track/doc?t=${encodeURIComponent(T)}&type=${m.id}&name=${encodeURIComponent(file.name)}`,{method:'PUT',body:file}).then(x=>x.json());
+     note.replaceChildren(el('div',{class:'note '+(x.ok?'ok':'warn')+' pop',style:'margin:10px 0 0'},x.ok?m.name+' received. Our team will review it.':(x.message||'That upload did not work.')));if(x.ok)setTimeout(load,1200)}catch(e){note.replaceChildren(el('div',{class:'note warn'},'That upload did not work. Try again.'))}lb.firstChild.textContent='Upload '+m.name};
+    return el('div',{},f,lb)})),note))}
+ const why=el('details',{class:'box'},el('summary',{style:'cursor:pointer;font-weight:600'},'How we know'),el('div',{class:'grid',style:'gap:8px;margin-top:10px'},...r.why.map(w=>el('div',{class:'chk',style:'border:0;padding:0'},el('div',{class:'d'},w.ok?'✓':'·'),el('div',{},el('b',{},w.label),el('span',{},w.detail))))));
+ parts.push(why);
+ const tx=el('textarea',{id:'note',placeholder:'Anything we should know? (optional)','aria-label':'Your message'}),msg=el('div'),pb=el('button',{class:'btn sec',style:'margin-top:10px;width:100%'},r.asked?'Already sent to our team':'Talk to a person');
+ if(r.asked)pb.disabled=true;
+ pb.onclick=async()=>{pb.disabled=true;pb.textContent='Sending…';const x=await api('/api/track/person',{t:T,note:tx.value});msg.replaceChildren(el('div',{class:'note '+(x.ok?'ok':'warn')+' pop',style:'margin:10px 0 0'},x.message));pb.textContent=x.ok?'Sent':'Talk to a person';pb.disabled=x.ok};
+ parts.push(el('div',{class:'box'},el('h2',{},'Not what you expected?'),el('p',{},'A person on our Accounts Payable team will look at it and reply by email.'),r.asked?null:tx,pb,msg));
+ parts.push(el('div',{class:'mz'},el('img',{src:'/brand/mozart-face.png',alt:''}),el('span',{},'Checked against Orchestra\'s payment records. Last change on this invoice: '+r.checked+'. This page updates by itself.')));
+ parts.push(el('p',{class:'muted',style:'font-size:12px;margin-top:14px'},'This link shows only this invoice, without amounts or bank details. To see all your invoices, ',el('a',{href:'/vendor'},'sign in'),'.'));
+ app.replaceChildren(...parts)}
+load();setInterval(()=>{if(!document.hidden&&!document.activeElement.matches('textarea'))load()},60000);
+</script></body></html>
