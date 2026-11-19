@@ -485,12 +485,16 @@ import urllib.request, urllib.error, time
 SB_URL, SB_PUB = os.environ.get("SUPABASE_URL", "").rstrip("/"), os.environ.get("SUPABASE_PUBLISHABLE_KEY", "")
 # One shared demo password for every account on file (staff and vendors). Checked here, so it does not depend on Supabase's
 # password rules. Change it with SIGNIN_PASSWORD; set SIGNIN_PASSWORD=off to use only each person's Supabase password.
+# Everyone signs in to their OWN account (their own email on file: staff or vendor) with the password "Tempo".
+# Supabase passwords still work too. SIGNIN_PASSWORD changes it, or =off to require each person's own password.
+# The demo account (username Tempo, password Test) is separate, for testing.
 SHARED_PW = os.environ.get("SIGNIN_PASSWORD", "Tempo")
 SHARED_ON = SHARED_PW.lower() != "off"
 DEMO_ON = os.environ.get("DEMO_LOGIN", "on").lower() != "off"
 DEMO_STAFF = os.environ.get("DEMO_STAFF_EMAIL", "ulla.abernathy@orchestra-mock.example").lower()
 DEMO_VENDOR = os.environ.get("DEMO_VENDOR_EMAIL", "accounts@amberlinetranscrip.example").lower()
-AUTH_ON = bool(SB_URL and SB_PUB) or (SHARED_ON and bool(os.environ.get("HOST") or os.environ.get("RENDER")))
+ACCOUNTS_ON = bool(SB_URL and SB_PUB)            # individual accounts with their own passwords
+AUTH_ON = ACCOUNTS_ON or ((SHARED_ON or DEMO_ON) and bool(os.environ.get("HOST") or os.environ.get("RENDER")))
 SESSION_HOURS = 12
 VENDOR_LOGIN = {k.lower(): v for k, v in P.contact_vendor.items() if k.lower() not in P.emp_by_email}      # every contact on file for a vendor may sign in
 
@@ -545,7 +549,9 @@ def login(body, ip):
         verified = email if identity(email) else None
         if not verified: return 403, {"ok": False, "message": "We could not find that email on file. Check it is typed exactly as Orchestra has it."}, None
         return finish_login(verified, body)
-    if not (SB_URL and SB_PUB): return bad_pw()
+    if not ACCOUNTS_ON:
+        if SHARED_ON: return bad_pw()
+        return 503, {"ok": False, "message": "Personal accounts are not set up on this server yet. To try Tempo, use the demo account below."}, None
     try:
         try: verified = sb_password_login(email, pw).lower()
         except urllib.error.HTTPError as e:
@@ -1751,7 +1757,7 @@ class H(BaseHTTPRequestHandler):
         if self.locked(): return
         p = self.path.split("?")[0]
         w = self.who()
-        if p == "/api/me": return self.send(200, {"auth": AUTH_ON, "hint": SHARED_PW if SHARED_ON and AUTH_ON else None, "demo": DEMO_ON and AUTH_ON, **({k: w[k] for k in ("role", "name", "email", "title")} if w else {"role": None})})
+        if p == "/api/me": return self.send(200, {"auth": AUTH_ON, "hint": SHARED_PW if SHARED_ON and AUTH_ON else None, "demo": DEMO_ON and AUTH_ON, "accounts": ACCOUNTS_ON, **({k: w[k] for k in ("role", "name", "email", "title")} if w else {"role": None})})
         if p == "/api/my": return self.send(200, my_work(w))
         if p == "/api/approved": return self.send(200, approved_queue())
         if p == "/api/lookup": return self.send(200, lookup(urllib.request.unquote((self.path.split("q=", 1) + [""])[1].split("&")[0]).replace("+", " ")))
@@ -1914,6 +1920,6 @@ class H(BaseHTTPRequestHandler):
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", "8790"))
     host = os.environ.get("HOST", "127.0.0.1")
-    if host != "127.0.0.1" and not (AUTH_ON or SHARED_ON or os.environ.get("APP_PASSWORD")): sys.exit("Refusing to listen beyond this computer without sign-in (SUPABASE_URL + SUPABASE_PUBLISHABLE_KEY) or APP_PASSWORD.")
+    if host != "127.0.0.1" and not (AUTH_ON or os.environ.get("APP_PASSWORD")): sys.exit("Refusing to listen beyond this computer without sign-in (SUPABASE_URL + SUPABASE_PUBLISHABLE_KEY) or APP_PASSWORD.")
     print(f"Tempo on http://{host}:{port}  (sign-in: {'on' if AUTH_ON else 'shared password' if os.environ.get('APP_PASSWORD') else 'off, local only'})")
     HTTPServer((host, port), H).serve_forever()
