@@ -77,9 +77,110 @@ def owners():
             else:
                 pool, why = (seniors, "Needs senior judgement") if (o["_rule"] in SENIOR_RULES or "fraud" in o["flags"]) else (staff, "Routine, shared evenly")
                 p = min(pool, key=lambda x: load[x["email"]])
+            gone = away_now().get(p["email"])
+            if gone and gone.get("cover") in people:                       # out of office: the colleague covering picks it up
+                cov = people[gone["cover"]]; load[p["email"]] += 1          # shared out as if they were in, so the cover takes exactly their usual share
+                out[tid] = {**cov, "why": f"Covering for {p['name']} until {E.fdate(gone['until'])}", "away": p["email"]}; continue
             load[p["email"]] += 1; out[tid] = {**p, "why": "Assigned by hand" if str(tid) in fixed else why}
         return out
     return memo("owners", build)
+
+
+# ----------------------------------------------------------------------------- the safety net: nothing falls through the cracks
+# Ray: delays with existing vendors are "almost entirely administrative": someone is on vacation, a ticket fell out of the queue,
+# or person A asked person B on Slack and B never got back. Tempo looks for exactly those, every time the page opens.
+AWAY_FILE = os.path.join(A.STATE_DIR, "away.json")
+try: AWAY = json.load(open(AWAY_FILE))
+except Exception: AWAY = {}
+APPROVAL_SLA = int(RULES.get("approval_sla_days", 14))
+def _today(): return max(dt.date.today(), E.SNAPSHOT)
+def away_now():
+    t = _today().isoformat()
+    return {e: a for e, a in AWAY.items() if a.get("until", "") >= t}
+
+
+def set_away(body, who):
+    """Mark someone in Finance as away until a date, with a colleague covering. Their emails move to the colleague at once."""
+    if not who or who["role"] != "ap": return {"ok": False, "message": "Only Finance can set cover."}
+    seniors, staff = team(); ppl = {p["email"]: p for p in seniors + staff}
+    em, cov = str(body.get("email") or "").lower(), str(body.get("cover") or "").lower()
+    if em not in ppl: return {"ok": False, "message": "Pick someone on the Finance team."}
+    if body.get("back"): AWAY.pop(em, None); log(who, "Marked back", ppl[em]["name"])
+    else:
+        try: until = dt.date.fromisoformat(str(body.get("until")))
+        except ValueError: return {"ok": False, "message": "Pick the date they are back."}
+        if until < _today(): return {"ok": False, "message": "Pick a date from today on."}
+        if cov not in ppl or cov == em: return {"ok": False, "message": "Pick a colleague to cover."}
+        AWAY[em] = {"until": until.isoformat(), "cover": cov}; log(who, "Set cover", f"{ppl[em]['name']} away until {until}, {ppl[cov]['name']} covering")
+    os.makedirs(A.STATE_DIR, exist_ok=True); json.dump(AWAY, open(AWAY_FILE, "w")); _memo.pop("owners", None)
+    return {"ok": True, **safety()}
+
+
+def _hours_since(iso):
+    try: d = dt.datetime.fromisoformat(str(iso).replace("Z", "+00:00"))
+    except ValueError: return 0
+    return max(0, (dt.datetime.now(dt.timezone.utc) - (d if d.tzinfo else d.replace(tzinfo=dt.timezone.utc))).total_seconds() / 3600)
+
+
+def safety():
+    own = owners(); sent = {x.get("ticket_id") for x in APPROVED_REPLIES if x.get("sent_at")}
+    # 1. Vendors asking again about an invoice that is still not paid: a follow-up in the same email, or another email.
+    asks = C.defaultdict(lambda: {"n": 0, "tickets": []})
+    for t in P.tickets:                                              # new emails join this list too
+        o = BY.get(t["id"])
+        if not o: continue
+        n = max(1, sum(1 for c in t.get("comments") or [] if c.get("public") and c.get("author_id") == t.get("requester_id")))
+        for e in o["_evidence"]:
+            if "bill" in e: a = asks[e["bill"]]; a["n"] += n; a["tickets"].append(t["id"])
+    again = []
+    for bid, a in asks.items():
+        b = P.bill_by_id.get(bid); st = A.stage_of(b, P) if b else None
+        if not b or a["n"] < 2 or st == 4: continue
+        tid = max(a["tickets"]); again.append({"invoice": b["tranId"], "vendor": b["entityName"], "times": a["n"], "stage": A.STAGES[st] if st is not None else "Needs a person",
+                                               "ticket": tid, "replied": tid in sent, "owner": own.get(tid, {}).get("name", "")})
+    again.sort(key=lambda x: (x["replied"], -x["times"]))
+    # 2. Emails that need a reply or a decision and have had none.
+    waiting = []
+    for t in P.tickets:
+        o = BY[t["id"]]
+        if bucket(o) == "none" or t["id"] in sent or t["id"] in DECISIONS: continue
+        waiting.append({"ticket": t["id"], "subject": t["subject"], "hours": round(_hours_since(t.get("created_at"))), "kind": BK_LABEL.get(bucket(o), ""), "owner": own.get(t["id"], {}).get("name", "")})
+    waiting.sort(key=lambda x: -x["hours"])
+    # 3. Threads where someone was asked and has not answered.
+    owed = []
+    for th in THREADS:
+        w = waiting_on(th)
+        if w: owed.append({"id": th["id"], "label": th["topic"].get("label") or "Conversation", "names": w["names"], "hours": w["hours"]})
+    owed.sort(key=lambda x: -x["hours"])
+    # 4. Approvals past the deadline, by approver.
+    late = C.defaultdict(list)
+    for r in A.pending_rows(P):
+        if r["age"] > APPROVAL_SLA and r["id"] not in APPROVED: late[(r["approver"], r["email"])].append(r)
+    overdue = sorted(({"approver": k[0], "email": k[1], "count": len(v), "oldest": max(x["age"] for x in v), "amount": round(sum(x["amount"] for x in v)),
+                       "invoice": max(v, key=lambda x: x["age"])["bill"], "bill_id": max(v, key=lambda x: x["age"])["id"], "delegate_for": v[0]["delegate_for"]} for k, v in late.items()),
+                     key=lambda x: (-x["count"], -x["oldest"]))
+    # 5. Who is away, and what moved to their cover.
+    seniors, staff = team(); ppl = {p["email"]: p for p in seniors + staff}
+    away = [{"email": e, "name": ppl[e]["name"], "until": E.fdate(a["until"]), "cover": ppl.get(a["cover"], {}).get("name", a["cover"]), "moved": sum(1 for x in own.values() if x.get("away") == e)}
+            for e, a in away_now().items() if e in ppl]
+    return {"again": again[:12], "again_total": len(again), "waiting": waiting[:8], "waiting_total": len(waiting), "owed": owed[:10], "overdue": overdue[:10],
+            "overdue_total": sum(x["count"] for x in overdue), "sla": APPROVAL_SLA, "away": away, "team": [{"email": p["email"], "name": p["name"]} for p in seniors + staff],
+            "count": len(again) + len(owed) + len(overdue)}
+
+
+def escalate(body, who):
+    """One click: open a thread on the oldest overdue invoice with the approver and the senior on duty, and remind the approver."""
+    if not who or who["role"] != "ap": return {"ok": False}
+    em = str(body.get("email") or "").lower()
+    rows = [r for r in A.pending_rows(P) if r["email"].lower() == em and r["age"] > APPROVAL_SLA and r["id"] not in APPROVED]
+    if not rows: return {"ok": False, "message": "Nothing overdue for this approver any more."}
+    old = max(rows, key=lambda r: r["age"]); seniors, _ = team(); sen = next((p for p in seniors if p["email"] != who.get("email")), None)
+    text = (f"@{rows[0]['approver']} {len(rows)} invoice{'s have' if len(rows) > 1 else ' has'} waited more than {APPROVAL_SLA} days for your approval "
+            f"(oldest: {old['bill']}, {old['age']} days). Could you approve today, or tell us who can? They are all under My approvals."
+            + (f" @{sen['name']} for visibility." if sen else ""))
+    r = thread_new({"kind": "invoice", "ref": old["bill"], "text": text}, who)
+    log(who, "Escalated approvals", f"{rows[0]['approver']}: {len(rows)} overdue")
+    return {"ok": r.get("ok", False), "thread": r.get("id"), "message": f"Sent to {rows[0]['approver']}" + (f" and {sen['name']}" if sen else "") + ". It is in Threads, and in Slack when connected."}
 
 
 def set_owner(body, who):
@@ -814,6 +915,32 @@ def lookup(q):
     if not bills and len(vendors) == 0 and len(q) >= 3:
         bills = [b for b in P.bills if q.lower() in (b.get("memo") or "").lower() or q.lower() in (b.get("poNumber") or "").lower()][:8]
     return {"q": q, "bills": [bill_card(b) for b in bills], "vendors": vendors}
+
+
+# ----------------------------------------------------------------------------- find anything (Finance): the Cmd+K search
+# One box for every record Tempo can see: invoices (any messy number), vendors, emails in the inbox, and people.
+# "Go into all the other software and find me what I need" becomes one keystroke.
+def search(q):
+    q = (q or "").strip()[:120]
+    if len(q) < 2: return {"q": q, "items": []}
+    ql, items = q.lower(), []
+    L = lookup(q)
+    for b in L["bills"][:6]:
+        st = A.STAGES[b["step"]] if b.get("step") is not None else "Needs a person"
+        items.append({"kind": "invoice", "id": b["id"], "title": b["invoice"], "sub": f"{b['vendor']} · {st} · ${b['amount']:,.2f}", "go": b["invoice"]})
+    for v in L["vendors"][:4]:
+        items.append({"kind": "vendor", "id": v["id"], "title": v["name"], "sub": f"{v['total']} invoices · {len(v['open'])} not yet paid", "go": v["name"]})
+    for t in P.tickets:
+        hay = f"{t['id']} {t['subject']} {t['via']['source']['from']['address']} {t['via']['source']['from'].get('name') or ''}".lower()
+        if ql in hay:
+            o = BY.get(t["id"]) or {}
+            items.append({"kind": "email", "id": t["id"], "title": t["subject"], "sub": f"#{t['id']} · {t['via']['source']['from'].get('name') or t['via']['source']['from']['address']} · {BK_LABEL.get(bucket(o), '') if o else ''}"})
+            if sum(1 for x in items if x["kind"] == "email") >= 6: break
+    for p in people():
+        if ql in p["name"].lower() or ql in p["email"]:
+            items.append({"kind": "person", "id": p["email"], "title": p["name"], "sub": p.get("title") or "Orchestra"})
+    return {"q": q, "items": items[:20]}
+BK_LABEL = {"send": "Ready to send", "approver": "Waiting on approver", "decide": "Needs a decision", "fraud": "Possible fraud", "none": "No reply needed"}
 
 
 # ----------------------------------------------------------------------------- new ticket intake (Finance)
@@ -1830,6 +1957,8 @@ class H(BaseHTTPRequestHandler):
         if p == "/api/me": return self.send(200, {"auth": AUTH_ON, "hint": SHARED_PW if SHARED_ON and AUTH_ON else None, "demo": DEMO_ON and AUTH_ON, "accounts": ACCOUNTS_ON, **({k: w[k] for k in ("role", "name", "email", "title")} if w else {"role": None})})
         if p == "/api/my": return self.send(200, my_work(w))
         if p == "/api/approved": return self.send(200, approved_queue())
+        if p == "/api/safety": return self.send(200, safety())
+        if p == "/api/search": return self.send(200, search(urllib.request.unquote((self.path.split("q=", 1) + [""])[1].split("&")[0]).replace("+", " ")))
         if p == "/api/lookup": return self.send(200, lookup(urllib.request.unquote((self.path.split("q=", 1) + [""])[1].split("&")[0]).replace("+", " ")))
         if p == "/api/logout": return self.redirect("/", self.cookie("", 0))
         if p in PAGES: return self.send(200, page(PAGES[p]), "text/html; charset=utf-8")
@@ -1939,6 +2068,8 @@ class H(BaseHTTPRequestHandler):
             if self.path == "/api/my/approve": return self.send(200, my_approve(body, w))
             if self.path == "/api/intake": return self.send(200, intake(body))
             if self.path == "/api/vendor/login": return self.send(200, vendor_login(body))
+            if self.path == "/api/safety/away": return self.send(200, set_away(body, w))
+            if self.path == "/api/safety/escalate": return self.send(200, escalate(body, w))
             if self.path == "/api/track": return self.send(200, track_view(body.get("t"), w))
             if self.path == "/api/track/person": return self.send(200, track_person(body, w))
             if self.path == "/api/vendor/invoices": return self.send(200, vendor_invoices(body, w))
