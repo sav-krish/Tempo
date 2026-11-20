@@ -559,6 +559,7 @@ def approve_reply(tid, text, source, who):
     o = BY[tid]; text = (text or o["text"] or "").strip()[:6000]
     if o["output_type"] != "draft_reply" or not text: return None, []
     probs = E.validate({**o, "text": text}, P) if text != o["text"] else []
+    if text != o["text"]: probs = probs + [f"it {x}" for x in E.check_style(text)]          # an edited reply must still read like one professional email
     c = E.build_ctx(TK[tid], P); vend = c.vendor_from_sender or next((P.bill_by_id[e["bill"]]["entity"] for e in o["_evidence"] if "bill" in e), None)
     if not c.emp and staff_named(text):
         probs = probs + ["It names someone at Orchestra (" + ", ".join(staff_named(text)) + "). Vendors see the status, not who is handling it: sign it from Accounts Payable."]
@@ -1661,7 +1662,7 @@ def vendor_notice_approve(body, who):
     b = P.bill_by_id.get(str(body.get("id"))); s = A.stage_of(b, P) if b else None
     if not who or who["role"] != "ap" or s is None: return {"ok": False, "problems": ["Only Accounts Payable can approve this."]}
     core, ev, meta = notice_core(b, A.KEYS[s]); text = (body.get("text") or core).strip()[:6000]
-    probs = E.validate({"output_type": "draft_reply", "text": text, "_evidence": [ev]}, P)
+    probs = E.validate({"output_type": "draft_reply", "text": text, "_evidence": [ev]}, P) + ([f"it {x}" for x in E.check_style(text)] if text != core else [])
     if probs: return {"ok": False, "problems": [str(p) for p in probs]}
     d = {"id": uuid.uuid4().hex[:12], "ticket_id": None, "vendor": b["entity"], "bill": b["internalId"], "event": A.KEYS[s], **meta, "text": text, "source": body.get("source") if body.get("source") in ("gemini", "standard", "edited") else "standard",
          "by": who.get("name") or "Reviewer", "at": dt.datetime.now().isoformat(timespec="minutes").replace("T", " "), "status": "Approved, ready to send"}
