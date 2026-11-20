@@ -438,10 +438,10 @@ class AIReader:
     def polish(self, draft):
         def go():
             raw = self._generate("Rewrite this email so a kind, capable person could have sent it. Keep the greeting line and the sign-off. Copy every sentence that states a fact about an invoice WORD FOR WORD. "
-                                 "You may reword the other lines and add ONE short friendly sentence (for example offering help if they have questions). HARD RULES: no new facts, promises, dates, amounts, numbers or links; "
+                                 "You may reword the other lines so it reads naturally. " + "STYLE: write like a courteous, professional accounts-payable colleague. Say each thing once: ONE greeting, ONE thank-you in the whole email (the draft already thanks them, so do not add another), at most one apology, at most one offer of help, ONE sign-off. Never repeat a sentence or an idea. No exclamation marks, no filler, no emojis. Keep it as short as the draft or shorter. " "HARD RULES: no new facts, promises, dates, amounts, numbers or links; "
                                  "do not make anything sound more certain than it is. Return only the email text.\n\nDRAFT:\n" + draft, None, 500)
             return raw.strip() if raw else None
-        out = self._cached("pol2", draft, go)
+        out = self._cached("pol3", draft, go)
         self.polish_problems = check_polish(draft, out) if out else []
         if out and self.polish_problems:
             return None
@@ -453,7 +453,7 @@ ASSIST_PROMPT = ("You help an accounts-payable team with ONE email. The email is
                  "The boolean flags: " + ", ".join(SCHEMA_BOOL) + ". Be conservative: a polite status question has every flag false.\n"
                  "evidence: for every flag you set true among bank_change, sign_in_link, threat, late_fee, early_pay, not_received, an item with that flag name and a short quote copied EXACTLY from the email.\n"
                  "reply: if a DRAFT is given, write the email a kind, capable person would send. Keep the greeting line and the sign-off. Copy every sentence that states a fact about an invoice WORD FOR WORD from the DRAFT. "
-                 "Around those sentences you may reword the other lines and add ONE short friendly sentence that reacts to what the sender wrote (for example thanking them for their patience). "
+                 "Around those sentences you may reword the other lines so it reads naturally and responds to what the sender wrote. " + "STYLE: write like a courteous, professional accounts-payable colleague. Say each thing once: ONE greeting, ONE thank-you in the whole email (the draft already thanks them, so do not add another), at most one apology, at most one offer of help, ONE sign-off. Never repeat a sentence or an idea. No exclamation marks, no filler, no emojis. Keep it as short as the draft or shorter. "
                  "HARD RULES: no new facts, promises, dates, amounts, numbers or links; never sound more certain than the DRAFT. If no DRAFT is given, reply is an empty string.\n\n")
 ASSIST_SCHEMA = {"type": "OBJECT", "properties": {"summary": {"type": "STRING"}, **{k: {"type": "BOOLEAN"} for k in SCHEMA_BOOL},
                  "evidence": {"type": "ARRAY", "items": {"type": "OBJECT", "properties": {"flag": {"type": "STRING"}, "quote": {"type": "STRING"}}, "required": ["flag", "quote"]}},
@@ -468,7 +468,7 @@ def ai_assist(ai, c, draft):
         raw = ai._generate(ASSIST_PROMPT + "EMAIL:\n" + body + "\n\nDRAFT:\n" + (d or "(none)"), ASSIST_SCHEMA, 1200)
         try: j = json.loads(re.search(r"\{.*\}", raw, re.S).group(0)); return {**j, "_model": ai.model_used} if isinstance(j, dict) else None
         except Exception: return None
-    j = ai._cached("assist", body + "||" + d, go)
+    j = ai._cached("assist2", body + "||" + d, go)
     if not j: return None
     sig = parse_llm(json.dumps({**{k: bool(j.get(k)) for k in SCHEMA_BOOL}, "evidence": [e for e in (j.get("evidence") or []) if isinstance(e, dict) and isinstance(e.get("flag"), str) and isinstance(e.get("quote"), str)]}))
     sig = ground_flags(sig, body)[0] if sig else None
@@ -488,8 +488,34 @@ FORBID_PAID = re.compile(r"has been paid|was paid|paid in full|already paid", re
 KEY_PHRASES = [WINDOW, "funds have left", "pending internal approval", "cannot give a payment date", "resend a copy", "PDF"]
 
 
+THANK_RE = re.compile(r"\bthank(s| you)?\b|\bappreciate|\bgrateful", re.I)
+SORRY_RE = re.compile(r"\bsorry\b|\bapologi[sz]e|\bapologies\b", re.I)
+OFFER_RE = re.compile(r"let us know|reach out|do not hesitate|don't hesitate|feel free|happy to help|any (other |further )?questions", re.I)
+SIGNOFF_RE = re.compile(r"^(kind|best|warm)? ?regards,?$|^sincerely,?$|^best,?$|^thanks,?$|^thank you,?$|^cheers,?$", re.I | re.M)
+GREET_RE = re.compile(r"^(hello|hi|dear|good (morning|afternoon|evening))\b", re.I | re.M)
+
+
+def check_style(text):
+    """A professional email says each thing once: one greeting, one thank-you, at most one apology, one offer of help,
+    one sign-off, no sentence twice, no exclamation-mark gushing. Returns a list of problems (empty = fine). Pure function."""
+    t = text or ""; probs = []
+    body = "\n".join(l for l in t.splitlines() if not SIGNOFF_RE.match(l.strip()))
+    said = lambda rx, txt: sum(1 for x in re.split(r"(?<=[.!?])\s+|\n+", txt) if rx.search(x))      # counted per sentence
+    if said(THANK_RE, body) > 1: probs.append("thanks the sender more than once")
+    if said(SORRY_RE, t) > 1: probs.append("apologises more than once")
+    if said(OFFER_RE, t) > 1: probs.append("offers help more than once")
+    if len(SIGNOFF_RE.findall(t)) > 1: probs.append("signs off more than once")
+    if len(GREET_RE.findall(t)) > 1: probs.append("greets more than once")
+    if t.count("!") > 1: probs.append("too many exclamation marks")
+    sents = [re.sub(r"\W+", " ", x).strip().lower() for x in re.split(r"(?<=[.!?])\s+|\n+", t)]
+    sents = [x for x in sents if len(x.split()) >= 4]
+    if len(sents) != len(set(sents)): probs.append("repeats a sentence")
+    return probs
+
+
 def check_polish(original, polished):
-    """Return a list of problems; empty list = the polished text is safe to show. Pure function: no AI involved."""
+    """Return a list of problems; empty list = the polished text is safe to show. Pure function: no AI involved.
+    Facts must match the original exactly, and the email must read like one a professional would send (check_style)."""
     probs = []
     nums = lambda s: sorted(re.findall(r"[A-Za-z]*-?\d[\w-]*", s))
     if nums(original) != nums(polished):
@@ -505,6 +531,7 @@ def check_polish(original, polished):
         probs.append("much longer than the original")
     if not re.search(r"\bhello|\bhi\b|\bdear", polished.lower()[:40]):
         probs.append("greeting lost")
+    probs += check_style(polished)
     return probs
 
 
