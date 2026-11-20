@@ -83,7 +83,7 @@ tid = next(t["id"] for t in P.tickets if S.BY.get(t["id"], {}).get("output_type"
 e0 = P.employees[3]; base = S.BY[tid]["text"]
 d1, p1 = S.approve_reply(tid, base + f"\n\nThanks,\n{e0['firstName']} {e0['lastName']}", "edited", {"name": "Test"})
 d2, p2 = S.approve_reply(tid, base + f"\nYou can also write to {e0['email']}.", "edited", {"name": "Test"})
-d3, p3 = S.approve_reply(tid, base + "\n\nThanks,\nAccounts Payable", "edited", {"name": "Test"})
+d3, p3 = S.approve_reply(tid, base.replace("Kind regards,\nAccounts Payable", "Best regards,\nAccounts Payable"), "edited", {"name": "Test"})
 check("a vendor reply signed with an employee's name is blocked", d1 is None and any("names someone" in x for x in p1), str(p1))
 check("a vendor reply with an employee's email is blocked", d2 is None and p2, str(p2))
 check("the same reply signed from Accounts Payable goes through", d3 is not None, str(p3))
