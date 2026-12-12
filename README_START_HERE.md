@@ -5,7 +5,11 @@
 4. Read NOVA_Action_Plan.md first (what is tested, what is not).
 Standard library only for the engine. Charts need matplotlib. Everything is fictional data. Nothing sends email.
 
-## Web app (the prototype for the demo video)
+## Site and Video Demo
+Link to site: https://lnkd.in/gDab29Rr
+Site demo: https://youtu.be/fdtCtX1EjsM 
+
+## Web app
 `python3 webapp/server.py` then open http://127.0.0.1:8790  (localhost only, standard library only)
 Tabs: Reviewer board (approve/edit/reject, logged to reviewer_decisions.jsonl), Try a ticket, Stuck-invoice radar, Proactive notices, Red-team tests, How it stays safe.
 For Thursday's new tickets: `TICKETS_FILE=data/new_tickets.json python3 webapp/server.py`
